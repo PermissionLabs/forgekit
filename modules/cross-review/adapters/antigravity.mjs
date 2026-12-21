@@ -37,7 +37,7 @@ import { expandHome } from "../lib/policy.mjs";
 import { insideRoot, PromptBudgetError, redact, sha256 } from "../lib/inputs.mjs";
 import { bypassFlags, groupMembers, ownedMembers, ownershipTimeMs, scrubEnv } from "../lib/proc.mjs";
 import { TURN_DEFAULTS, groupsFor, layoutConfig, planTurns, runTurns, totalBudget } from "../lib/turns.mjs";
-import { countGenerations, sessionGenerations } from "../lib/agy-session-db.mjs";
+import { countGenerations, normalizeModelName, sessionGenerations } from "../lib/agy-session-db.mjs";
 
 export { groupsFor, layoutConfig, planTurns, totalBudget }; // re-exported for callers/tests of the adapter
 
@@ -286,6 +286,8 @@ export async function run(ctx) {
   const ms = () => Date.now() - t0;
   const thinking = pin.effort;
   const expectedProxyModel = `${pin.model}-${thinking}`;
+  // The provider can rename a model without changing its id: accept only the names listed in the policy, at the pinned level.
+  const expectedDisplays = new Set([expectedProxyModel, ...(pin.config.display_names ?? []).map((n) => normalizeModelName(`${n} (${thinking})`))]);
   const scopeFiles = input.files.filter((f) => f.kind === "scope");
 
   // ---- runtime + profile (directory names only; files inside are never opened, except a session's .meta/.db)
@@ -682,7 +684,7 @@ export async function run(ctx) {
               const show = g => `${g.model ?? "?"}/${g.normalized ?? "?"}`;
               attempt.generationModels = rows.map(show);
               out.reported.generationModels = out.reported.generationModels.concat(attempt.generationModels);
-              const bad = rows.filter(g => g.model !== pin.model || g.normalized !== expectedProxyModel);
+              const bad = rows.filter(g => g.model !== pin.model || !expectedDisplays.has(g.normalized));
               if (bad.length) reasons.push(`generation_model_mismatch:${[...new Set(bad.map(show))].join(",")}`);
             }
           } catch (e) { sc.skipped = e.message; }

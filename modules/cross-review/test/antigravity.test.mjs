@@ -487,6 +487,17 @@ ctest("cli layout happy path: one turn, argv, per-turn generation model, read_fi
   assert.equal(fs.existsSync(ev.isolation.geminiHome), false);
 });
 
+ctest("cli layout: a renamed display name needs the pinned model id, a policy entry and the pinned level", async () => {
+  const ok = await goCli({ genDisplay: "Gemini Neon (High)" });
+  assert.equal(ok.status, "complete", ok.incompleteReasons.join());
+  assert.deepEqual(ok.attempts.map((a) => a.generationModels), [["gemini-4-neon/gemini-neon-high"]]);
+  withheld(await goCli({ genDisplay: "Gemini Neon (High)" }, { display_names: undefined }), /generation_model_mismatch:gemini-4-neon\/gemini-neon-high/);
+  withheld(await goCli({ genDisplay: "Gemini Neon (Low)" }), /generation_model_mismatch:gemini-4-neon\/gemini-neon-low/);
+  withheld(await goCli({ genDisplay: "Gemini Neon" }), /generation_model_mismatch:gemini-4-neon\/gemini-neon$/);
+  withheld(await goCli({ genDisplay: "Gemini Carbon (High)" }), /generation_model_mismatch:gemini-4-neon\/gemini-carbon-high/);
+  withheld(await goCli({ genModel: "gemini-5-neon", genDisplay: "Gemini Neon (High)" }), /generation_model_mismatch:gemini-5-neon\/gemini-neon-high/);
+});
+
 ctest("cli layout: a turn without a generation record, a different model or level, or no database -> incomplete", async () => {
   withheld(await goCli2({ noGen: [1] }), /model_unconfirmed:group:tests/);
   withheld(await goCli({ noGen: [0] }), /model_unconfirmed:group:correctness\+tests/);

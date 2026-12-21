@@ -285,7 +285,8 @@ again, and an upstream 5xx seen outside any turn (e.g. during session setup) is 
 server exit with a non-zero code, or with a signal other than the one the runner sent to the live
 group after cleanup started (a crash before cleanup, or a different signal), makes the run
 `incomplete`; each turn must carry a matching model record (1.5: at least one `gen_metadata` row, and
-every row must be the pinned model at the pinned thinking level; ≤1.4: a `Proxy extracted model`
+every row must be the pinned model id with a display name that is the id or one of the policy's
+`display_names`, at the pinned thinking level; ≤1.4: a `Proxy extracted model`
 line); finding ids continue
 across turns; a spawn failure or early server exit fails at once; a stdout line (also an
 unterminated last one, parsed when the pipe closes) that is not a well-formed JSON-RPC 2.0 message

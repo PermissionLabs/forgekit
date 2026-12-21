@@ -55,6 +55,8 @@
     "antigravity": {
       "id_prefix": "A",
       "model": "gemini-4-neon",
+      "display_names": ["Gemini Neon"],
+      "display_names_note": "Other display names the provider uses for this exact model id (without the thinking level). Each generation must still record the pinned model id, and one of these names or the id itself, at the pinned level. Seen 2026-12-21: the runtime recorded gemini-4-neon with a name normalised to gemini-neon-high.",
       "effort_map": { "high": "high" },
       "timeout_sec": 1500,
       "per_turn_budget_sec": 600,

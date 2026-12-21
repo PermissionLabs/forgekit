@@ -55,6 +55,11 @@ export function policyProblems(policy) {
     for (const [k, v] of Object.entries(h?.expected_cost ?? {})) if (typeof v !== "number" || !(v >= 0 && v <= 1)) errs.push(`hosts.${name}.expected_cost.${k} must be a fraction in [0, 1]`);
     if (h?.max_prompt_text_bytes !== undefined && h.max_prompt_text_bytes !== null && !(Number.isInteger(h.max_prompt_text_bytes) && h.max_prompt_text_bytes >= 4096))
       errs.push(`hosts.${name}.max_prompt_text_bytes must be null or an integer >= 4096`);
+    if (h?.display_names !== undefined) {
+      if (name !== "antigravity") errs.push(`hosts.${name}.display_names: only antigravity records a display name`);
+      else if (!Array.isArray(h.display_names) || !h.display_names.every((n) => typeof n === "string" && n.trim() && !/[()]/.test(n)))
+        errs.push(`hosts.${name}.display_names must be an array of names without a thinking level`);
+    }
     turnKeyProblems(h, `hosts.${name}`, errs);
     if (h?.par_layout !== undefined) {
       if (name !== "antigravity") errs.push(`hosts.${name}.par_layout: only antigravity has runtime layouts`);

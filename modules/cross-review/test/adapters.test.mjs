@@ -554,6 +554,10 @@ test("antigravity par_layout is validated: object, known keys, groups shape, ant
   assert.match(policyProblems(withAg({ par_layout: { turn_timeout_sec: 0 } })).join(), /par_layout\.turn_timeout_sec must be a positive number/);
   assert.match(policyProblems(withAg({ groups: "security" })).join(), /antigravity\.groups must be an array/);
   assert.match(policyProblems(withAg({ retry_timeout_sec: -1 })).join(), /antigravity\.retry_timeout_sec must be a positive number/);
+  assert.deepEqual(policyProblems(withAg({ display_names: undefined })), []);
+  for (const bad of ["Gemini Neon", [""], [3], ["Gemini Neon (High)"]]) assert.match(policyProblems(withAg({ display_names: bad })).join(), /antigravity\.display_names must be an array/);
+  const codexNames = { ...policy, hosts: { ...policy.hosts, codex: { ...policy.hosts.codex, display_names: ["GPT"] } } };
+  assert.match(policyProblems(codexNames).join(), /codex\.display_names: only antigravity/);
   const codexPar = { ...policy, hosts: { ...policy.hosts, codex: { ...policy.hosts.codex, par_layout: {} } } };
   assert.match(policyProblems(codexPar).join(), /codex\.par_layout: only antigravity/);
 });
