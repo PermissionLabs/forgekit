@@ -26,3 +26,14 @@ of recording an exception.
 ## Verification
 
 - `node --test modules/cross-review/test/*.test.mjs`: 178 pass, 0 fail, 1 skipped (base `2a46ef7`: 177 pass, 1 skipped).
+- Live check: the r1 Antigravity review below ran with this change. Its generations were recorded as
+  `gemini-4-neon/gemini-neon-high` and the run was `complete`.
+
+## Review Cycles
+
+| Cycle | Range | Reviewers | Result |
+| --- | --- | --- | --- |
+| r1 | `2a46ef7`..`face48a` | Codex `gpt-6.1-sol` high, Antigravity `gemini-4-neon` high (author Claude) | both `complete`, pass, 0 findings |
+
+Neither reviewer ran the test suite. Later commits only add this record. The Antigravity run used the
+changed adapter itself; the Codex run does not depend on it.
