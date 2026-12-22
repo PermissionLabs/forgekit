@@ -2,12 +2,13 @@
 // Two runtime layouts are supported (findRuntime):
 //  - "cli" (T3 runtime 1.5+): versions/<releaseId>/.install-complete.json names the executable (`antigravity`);
 //    it is started as `antigravity acp --gemini-dir <isolated home> --app-data-dir antigravity-acp --log-file <tmp>
-//    --disable-telemetry`. No local proxy; sign-in comes from the profile's token file, or from the OS keyring when
-//    the profile has none, as in T3 (usesFileSignIn).
+//    --disable-telemetry`. No local proxy; sign-in comes from a private copy of the profile's token file, or from the
+//    OS keyring when the profile has none (usesFileSignIn, privateProfile).
 //  - "par" (runtime <= 1.4): versions/<version>/agy_acp_server.par with the Python proxy.
 // Ported from the proven view_file runner (ag-review-vf.ts, cycles r5-r8). Rules it enforces:
-//  - Isolated GEMINI_HOME holding only an `antigravity-acp` symlink to the T3 profile (no config/, so no global
-//    MCP config is merged). Token files are never opened. mcpServers: [].
+//  - Isolated GEMINI_HOME holding only `antigravity-acp` (no config/, so no global MCP config is merged): a private
+//    folder with copies of T3's sign-in files when T3 signs in through a file, otherwise a symlink to the T3 profile.
+//    Token files are copied as bytes, never parsed or logged. mcpServers: [].
 //  - Client capabilities fs/terminal false; every session/request_permission -> reject_once (never allow_*, never
 //    reject_always); any other client request -> -32601 and the run is incomplete. The cli session must start in
 //    mode "default" (ask before edits and commands).
@@ -98,12 +99,39 @@ export function sessionNewParams(cwd) {
   return { cwd, mcpServers: [], _meta: { antigravity: { enabledTools: ENABLED_TOOLS } } };
 }
 
+/** T3's sign-in files in a profile. The marker (last name) selects the unified account when both tokens exist. */
+const TOKEN_FILES = ["antigravity-oauth-token", "antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"];
+const isFile = (p) => fs.lstatSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
+
+/** True when T3 keeps this profile's Google sign-in in a token file (current T3), not in the OS keyring (older T3). */
+export const usesFileSignIn = (acpDir) => TOKEN_FILES.slice(0, 2).some((name) => isFile(path.join(acpDir, name)));
+
 /**
- * True when T3 keeps this profile's Google sign-in in a token file (current T3) instead of the OS keyring (older
- * T3). Only the name is checked; the file is never opened.
+ * Give the reviewer its own profile folder: the sign-in files, installation id and settings, copied as bytes (0600).
+ * agy then refreshes, rewrites or deletes only its copy, so a review can never sign T3 out. Returns a function that
+ * removes the token copies; it also runs when this process exits or is interrupted before the normal cleanup.
  */
-export function usesFileSignIn(acpDir) {
-  return ["antigravity-oauth-token", "antigravity-oauth-token-unified"].some((name) => fs.existsSync(path.join(acpDir, name)));
+export function privateProfile(acpDir, dest) {
+  fs.mkdirSync(dest, { mode: 0o700 });
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const removeTokens = () => { for (const name of TOKEN_FILES) fs.rmSync(path.join(dest, name), { force: true }); };
+  const onSignal = (sig) => { dispose(); process.kill(process.pid, sig); };
+  const dispose = () => {
+    process.removeListener("exit", removeTokens);
+    for (const sig of signals) process.removeListener(sig, onSignal);
+    removeTokens();
+  };
+  process.on("exit", removeTokens);
+  for (const sig of signals) process.on(sig, onSignal);
+  try {
+    for (const name of [...TOKEN_FILES, "installation_id", "settings.json"]) {
+      const from = path.join(acpDir, name), to = path.join(dest, name);
+      if (!isFile(from)) continue;
+      fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(to, 0o600);
+    }
+  } catch (e) { dispose(); throw e; }
+  return dispose;
 }
 
 /**
@@ -127,8 +155,7 @@ export function buildEnv(base, { geminiHome, tmpDir, harness, layout = "par", sh
   if (layout === "par") env.ANTIGRAVITY_HARNESS_PATH = harness;
   else {
     env.AGY_CLI_DISABLE_AUTO_UPDATE = "1";
-    // The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE. Left to the keyring, agy before 1.5.25 deletes the token file
-    // when it refreshes the keyring token; that file is T3's own sign-in (linked profile), so T3 is signed out.
+    // The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE and would use the OS keyring instead of the copied token file.
     if (fileSignIn) env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
     // The 1.5 CLI ignores BROWSER: `open`/`xdg-open` on PATH are shims that only record the attempt (no URL).
     if (shimDir) { const pk = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH"; env[pk] = env[pk] ? `${shimDir}${path.delimiter}${env[pk]}` : shimDir; }
@@ -476,7 +503,9 @@ export async function run(ctx) {
     let nl;
     while ((nl = logBuf.indexOf("\n")) !== -1) { const line = logBuf.slice(0, nl); logBuf = logBuf.slice(nl + 1); onStderrLine(line); }
   };
-  const sessionDb = (id) => path.join(acpDir, "conversations", id + ".db");
+  // Where this run's sessions live: the T3 profile when linked, or the private profile (set in main).
+  let workDir = acpDir, dropTokenCopies = null;
+  const sessionDb = (id) => path.join(workDir, "conversations", id + ".db");
 
   // Generation rows have no prompt identifier. On 1.5 every actual prompt, including a
   // corrective retry, must be the only prompt ever sent in its native session.
@@ -548,7 +577,12 @@ export async function run(ctx) {
   const main = async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), "cross-review-gemini-home-"));
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cross-review-agy-tmp-"));
-    fs.symlinkSync(acpDir, path.join(home, "antigravity-acp"));
+    const fileSignIn = cli && usesFileSignIn(acpDir);
+    if (fileSignIn) {
+      const dest = path.join(home, "antigravity-acp");
+      dropTokenCopies = privateProfile(acpDir, dest);
+      workDir = dest;
+    } else fs.symlinkSync(acpDir, path.join(home, "antigravity-acp"));
     let shimDir = null;
     if (cli) {
       logFile = path.join(tmpDir, "agy-server.log");
@@ -561,8 +595,7 @@ export async function run(ctx) {
     // Same guard the other adapters run before spawning (run.mjs re-checks the reported argv afterwards).
     const bypass = bypassFlags(args);
     if (bypass.length) { reasons.push(`bypass_flags_in_argv:${bypass.join(",")} (refused before spawn)`); return; }
-    const fileSignIn = cli && usesFileSignIn(acpDir);
-    out.isolation = { geminiHome: home, antigravityAcpLink: acpDir, cwd, clientCapabilities: CLIENT_CAPABILITIES, sessionMeta: { antigravity: { enabledTools: ENABLED_TOOLS } }, enabledToolsEnforcedBy: cli ? "audit only (1.5 ignores enabledTools)" : "runtime + audit", permissionPolicy: "reject_once", runtime: version, layout, browserShim: shimDir, ...(cli ? { signInStorage: fileSignIn ? "profile token file" : "OS keyring" } : {}) };
+    out.isolation = { geminiHome: home, antigravityAcpLink: fileSignIn ? null : acpDir, cwd, clientCapabilities: CLIENT_CAPABILITIES, sessionMeta: { antigravity: { enabledTools: ENABLED_TOOLS } }, enabledToolsEnforcedBy: cli ? "audit only (1.5 ignores enabledTools)" : "runtime + audit", permissionPolicy: "reject_once", runtime: version, layout, browserShim: shimDir, ...(cli ? { signInStorage: fileSignIn ? "private copy of the profile token file" : "OS keyring" } : {}) };
     psBefore = psList().filter((p) => isAgy(p.cmd, serverBin)).map((p) => p.pid);
     const env = buildEnv(process.env, { geminiHome: home, tmpDir, harness: path.join(runtimeDir, "localharness_external"), layout, shimDir, fileSignIn, passthrough: pin.envPassthrough ?? pin.config.env_passthrough ?? [] });
     spawnedOwnershipMs = ownershipTimeMs();
@@ -679,9 +712,9 @@ export async function run(ctx) {
     try {
       if (!sessionId || !UUID_V4.test(sessionId)) sc.skipped = "no native session id";
       else {
-        const base = path.join(acpDir, "conversations", sessionId);
-        const brain = path.join(acpDir, "brain", sessionId);
-        const annotation = path.join(acpDir, "annotations", `${sessionId}.pbtxt`);
+        const base = path.join(workDir, "conversations", sessionId);
+        const brain = path.join(workDir, "brain", sessionId);
+        const annotation = path.join(workDir, "annotations", `${sessionId}.pbtxt`);
         if (!cli && fs.existsSync(`${base}.meta`)) {
           let metaCwd;
           try { metaCwd = JSON.parse(fs.readFileSync(`${base}.meta`, "utf8"))?.cwd; } catch (e) { sc.skipped = `.meta unreadable: ${e.message}`; }
@@ -817,6 +850,7 @@ export async function run(ctx) {
     if (authRequired && !reasons.includes("auth_required")) reasons.push("auth_required");
     // Isolated home: unlink the symlink itself (never recurse through it), then remove the rest.
     try {
+      dropTokenCopies?.();
       if (home) {
         const link = path.join(home, "antigravity-acp");
         if (out.isolation) out.isolation.configDirCreatedByServer = fs.existsSync(path.join(home, "config"));

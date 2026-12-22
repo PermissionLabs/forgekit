@@ -1,14 +1,14 @@
 // Antigravity adapter runtime against an ACP stub (fixtures/fake-agy.mjs): no model call, no real profile.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPolicy, defaultPolicyPath } from "../lib/policy.mjs";
 import { runReview } from "../lib/run.mjs";
-import { buildEnv, exitReason, findRuntime, installationRoots, isAgy, launchArgs, planTurns, preflightReserve, stopGroup, totalBudget, turnRule, usesFileSignIn } from "../adapters/antigravity.mjs";
+import { buildEnv, exitReason, findRuntime, installationRoots, isAgy, launchArgs, planTurns, preflightReserve, stopGroup, totalBudget, turnRule, privateProfile, usesFileSignIn } from "../adapters/antigravity.mjs";
 import { buildPrompt } from "../lib/inputs.mjs";
 import { countGenerations, decodeGeneration, normalizeModelName, protoFields } from "../lib/agy-session-db.mjs";
 import { plan, planForInstallation } from "../lib/plan.mjs";
@@ -444,16 +444,44 @@ test("cli env forces file sign-in only when the profile holds a token file; an i
   assert.equal(forced({ fileSignIn: true, layout: "par" }), undefined);
 });
 
-ctest("cli: a review leaves T3's token file in the linked profile (T3 stays signed in)", async () => {
+ctest("cli: a review works on a private copy, so T3's token file and profile never change (X1)", async () => {
   const token = path.join(profileAcp, "antigravity-oauth-token");
   fs.writeFileSync(token, "t3-sign-in");
+  const listing = () => fs.readdirSync(profileAcp, { recursive: true }).sort();
   try {
+    const before = listing();
     const ev = await goCli();
     assert.equal(ev.status, "complete", ev.incompleteReasons.join());
-    assert.equal(ev.isolation.signInStorage, "profile token file");
+    assert.equal(ev.isolation.signInStorage, "private copy of the profile token file");
+    assert.equal(ev.isolation.antigravityAcpLink, null);
     assert.equal(fs.readFileSync(token, "utf8"), "t3-sign-in");
+    assert.deepEqual(listing(), before);
+    assert.equal(fs.existsSync(ev.isolation.geminiHome), false);
   } finally { fs.rmSync(token, { force: true }); }
-  assert.equal((await goCli()).isolation.signInStorage, "OS keyring");
+  const linked = await goCli();
+  assert.equal(linked.isolation.signInStorage, "OS keyring");
+  assert.equal(linked.isolation.antigravityAcpLink, profileAcp);
+});
+
+test("privateProfile copies only sign-in files with 0600 and removes the tokens on dispose and on a signal", () => {
+  const src = fs.mkdtempSync(path.join(tmp, "profile-src-"));
+  for (const name of ["antigravity-oauth-token", "settings.json", "mcp_oauth_tokens.json", "acp_token.json"]) fs.writeFileSync(path.join(src, name), name, { mode: 0o644 });
+  fs.symlinkSync("/etc/hosts", path.join(src, "installation_id"));
+  const dest = path.join(tmp, "private-a");
+  const listeners = process.listenerCount("SIGTERM");
+  const dispose = privateProfile(src, dest);
+  assert.deepEqual(fs.readdirSync(dest).sort(), ["antigravity-oauth-token", "settings.json"]);
+  assert.equal(fs.statSync(path.join(dest, "antigravity-oauth-token")).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(dest).mode & 0o777, 0o700);
+  dispose();
+  assert.deepEqual(fs.readdirSync(dest), ["settings.json"]);
+  assert.equal(process.listenerCount("SIGTERM"), listeners);
+  assert.ok(fs.existsSync(path.join(src, "antigravity-oauth-token")));
+  const killed = path.join(tmp, "private-b");
+  const mod = new URL("../adapters/antigravity.mjs", import.meta.url).href;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `import { privateProfile } from ${JSON.stringify(mod)}; privateProfile(${JSON.stringify(src)}, ${JSON.stringify(killed)}); process.kill(process.pid, "SIGTERM"); setTimeout(() => {}, 5000);`]);
+  assert.equal(child.signal, "SIGTERM", String(child.stderr));
+  assert.deepEqual(fs.readdirSync(killed), ["settings.json"]);
 });
 
 test("isAgy matches the 1.4 server, the 1.5 `antigravity acp` process and this run's executable", () => {

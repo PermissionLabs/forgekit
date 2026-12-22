@@ -73,8 +73,13 @@ process.stdin.setEncoding("utf8").on("data", (c) => {
     const reply = (result) => send({ jsonrpc: "2.0", id: m.id, result });
     if (m.method === "initialize") { reply({ agentInfo: { name: "fake-agy", version: "0.0.1" } }); if (cfg.exitAfter === "initialize") process.exit(0); }
     else if (m.method === "authenticate") {
-      // agy before 1.5.25 without forced file storage: a keyring refresh deletes the profile's token file.
-      if (CLI && process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE !== "1") fs.rmSync(path.join(process.env.GEMINI_HOME, "antigravity-acp", "antigravity-oauth-token"), { force: true });
+      // 1.5: a keyring refresh deletes the profile's token file (before 1.5.25); a file refresh rewrites it, here torn.
+      const token = path.join(process.env.GEMINI_HOME, "antigravity-acp", "antigravity-oauth-token");
+      if (CLI && process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE !== "1") fs.rmSync(token, { force: true });
+      else if (CLI) {
+        if (fs.readFileSync(token, "utf8") !== "t3-sign-in") process.exit(4);
+        fs.writeFileSync(token, "");
+      }
       if (cfg.browser) { spawnSync("open", ["https://accounts.google.com/o/oauth2/auth?x=1"], { stdio: "ignore" }); send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "No browser is available here to sign in" } }); }
       else reply({});
     }

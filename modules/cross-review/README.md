@@ -183,7 +183,7 @@ another reviewer or model. Raw logs are scrubbed of token-like strings and Googl
 | No network beyond the model API | no WebFetch/WebSearch/Bash; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | the profile has no network entry (model commands have no network); `web_search="disabled"` | ≤1.4: web tools not enabled; 1.5: `search_web` is available and can run before the audit makes the run `incomplete` |
 | No MCP | `--strict-mcp-config --mcp-config '{"mcpServers":{}}'`, `--safe-mode` | `--ignore-user-config` (MCP servers live there), `--disable plugins/apps` | `mcpServers: []`, isolated `GEMINI_HOME` without `config/` |
 | No delegation | Agent tool not in `--tools` | `--disable multi_agent[_v2]` | ≤1.4: `invoke_subagent` not enabled; 1.5: available, caught after the fact by the audit (`incomplete`) |
-| Ignore user settings | `--setting-sources ""`, `--restricted`, `--safe-mode`, `--disable-slash-commands` | `--ignore-user-config`, `--ignore-rules` | isolated `GEMINI_HOME` (only `antigravity-acp/` linked) |
+| Ignore user settings | `--setting-sources ""`, `--restricted`, `--safe-mode`, `--disable-slash-commands` | `--ignore-user-config`, `--ignore-rules` | isolated `GEMINI_HOME` (only `antigravity-acp/`, linked or private) |
 | No session persistence | `--no-session-persistence` | `--ephemeral` | not possible: session files deleted afterwards when `.meta` cwd (≤1.4) or every session-database workspace URI (1.5) matches |
 | Never | `--dangerously-*`, `bypassPermissions`, `acceptEdits`, `--add-dir` | anything outside the exact argv shape the runner builds (flag allowlist; every `-c` byte-identical to a runner-generated value); in particular `-s`/`--sandbox`/`sandbox_mode` in any form, `-p`/`--profile`/`-c profile=`, `--include-managed-config*`, `-P…`, `-a…`, `--enable`, `--sandbox-state*`, `--full-auto`, `--add-dir`, `--dangerously-*` | `allow_*`, `reject_always` |
 
@@ -347,10 +347,11 @@ Known gaps (also written into each run's `hostLimits`):
   runtime versions. The ≤1.4 proxy's 300 s per-call time-to-first-byte limit is why reviews on that
   runtime run in dimension-group turns; 1.5 has no such wall and runs one turn.
 - Antigravity 1.5 ignores the `enabledTools` allowlist: the tool restriction is the audit (after the
-  fact) plus rejected permissions for edits and commands. 1.5 signs in the way T3 does: when
-  the linked profile holds a token file, the child runs with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and
-  uses (and may refresh) that file; otherwise it uses the OS keyring entry. Without the setting, agy
-  before 1.5.25 deleted the token file on a keyring refresh, which signed T3 out.
+  fact) plus rejected permissions for edits and commands. When T3 keeps its Google sign-in
+  in a token file, 1.5 runs in a private profile with copies of the sign-in files (0600, removed at the
+  end of the run and on `SIGINT`/`SIGTERM`/`SIGHUP`; a `SIGKILL` can leave them in the temp folder). A
+  review therefore cannot change T3's sign-in: agy before 1.5.25 deleted T3's token file and signed it
+  out. Without a token file (older T3) 1.5 links the profile and uses the OS keyring entry T3 uses.
 
 ## Tests
 
