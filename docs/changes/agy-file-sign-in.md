@@ -4,12 +4,13 @@
 
 On 2026-12-22 T3 started keeping its Antigravity Google sign-in in a token file inside the profile
 (`antigravity-acp/antigravity-oauth-token`) instead of the OS keyring. The reviewer links that profile
-but did not tell agy to use the file. T3 was signed out after both ForgeKit Antigravity runs that evening:
+but did not tell agy to use the file. T3 was signed out after each ForgeKit Antigravity run on the linked profile:
 
 | T3 sign-in | ForgeKit run | Next check |
 | --- | --- | --- |
 | 21:37:00 | 21:37:50 | signed out (22:00) |
 | 22:10:42 | 22:45:59, keyring entry rewritten 22:47:21 | signed out (23:07) |
+| file present 2026-12-23 02:18:04 | 02:59:20 (another session, ForgeKit before this change), keyring entry rewritten 02:59:20 | file gone |
 
 The managed runtime is agy 1.5.18. The agy changelog for 1.5.25 lists "Fixed interactive keyring token
 refreshes deleting an existing fallback OAuth token file". The deletion itself was not logged, so the
@@ -21,7 +22,9 @@ cause is inferred from the times, the version and that entry.
   files, `installation_id` and `settings.json` (folder 0700, files 0600), with
   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. It refreshes, rewrites or deletes only its copy, and its sessions
   live there too. T3's profile is only read.
-- The copies are removed at the end of the run, on process exit and on `SIGINT`/`SIGTERM`/`SIGHUP`.
+- The private folder is removed at the end of the run. On process exit and on `SIGINT`/`SIGTERM`/`SIGHUP` the
+  detached runtime is killed first, so it cannot write a refreshed token back; the signal is re-raised only when
+  no other listener handles it.
 - Without a token file (older T3) the profile is linked and the OS keyring is used, as before. Runtime 1.4
   is unchanged.
 - An inherited `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is dropped, so only the profile decides.
@@ -36,18 +39,23 @@ cause is inferred from the times, the version and that entry.
 
 ## Remaining risk
 
-A `SIGKILL` can leave the token copy in the user's private temp folder until the OS clears it.
+A `SIGKILL` of the runner can leave the token copy in the user's private temp folder until the OS clears it.
 
 ## Verification
 
 - Live, agy 1.5.18, a temporary token copy with a past expiry and file storage forced: signed in, refreshed,
   file kept, keyring entry and T3's file unchanged. The refresh token stayed the same, so T3's file stays valid.
-- `node --test modules/cross-review/test/*.test.mjs`: RESULT
+- `node --test modules/cross-review/test/*.test.mjs`: 184 tests, 183 pass, 0 fail, 1 skipped.
 - The fake 1.5 runtime now deletes the token without the setting and empties it with the setting, so the
   regression test fails for both the original code and the first version.
+- Interrupt test: the fake runtime rewrites the token without pause and ends only when killed. It passed 20 of 20
+  repeats, and fails when the runtime is not stopped. It does not tell "delete, then kill" from "kill, then
+  delete" (the gap is too short), so that order rests on the code. The listener test fails if the signal is
+  always re-raised.
 
 ## Review Cycles
 
 | Cycle | Range | Reviewers | Result |
 | --- | --- | --- | --- |
 | r1 | `6aeb489`..`b578968` | Codex `gpt-6.1-sol` high, Antigravity `gemini-4-neon` high (author Claude) | both `complete`. Antigravity pass, 0 findings. Codex X1 (med): concurrent refresh of the shared file on 1.5.18. `fixed` with the private profile |
+| r2 | `6aeb489`..`cb29a06` | same hosts and models | both `complete`, X1 verified by both. Codex X2 and Antigravity A1 (med, same defect): an interrupt left the detached runtime alive, which could write the token back. `fixed`: killed first, folder removed. Antigravity A2 (low): signal re-raised although another listener handles it. `fixed` |

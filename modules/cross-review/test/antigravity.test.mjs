@@ -1,7 +1,7 @@
 // Antigravity adapter runtime against an ACP stub (fixtures/fake-agy.mjs): no model call, no real profile.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -463,7 +463,7 @@ ctest("cli: a review works on a private copy, so T3's token file and profile nev
   assert.equal(linked.isolation.antigravityAcpLink, profileAcp);
 });
 
-test("privateProfile copies only sign-in files with 0600 and removes the tokens on dispose and on a signal", () => {
+test("privateProfile copies only sign-in files with 0600 and removes the folder on dispose", () => {
   const src = fs.mkdtempSync(path.join(tmp, "profile-src-"));
   for (const name of ["antigravity-oauth-token", "settings.json", "mcp_oauth_tokens.json", "acp_token.json"]) fs.writeFileSync(path.join(src, name), name, { mode: 0o644 });
   fs.symlinkSync("/etc/hosts", path.join(src, "installation_id"));
@@ -474,14 +474,56 @@ test("privateProfile copies only sign-in files with 0600 and removes the tokens 
   assert.equal(fs.statSync(path.join(dest, "antigravity-oauth-token")).mode & 0o777, 0o600);
   assert.equal(fs.statSync(dest).mode & 0o777, 0o700);
   dispose();
-  assert.deepEqual(fs.readdirSync(dest), ["settings.json"]);
+  assert.equal(fs.existsSync(dest), false);
   assert.equal(process.listenerCount("SIGTERM"), listeners);
   assert.ok(fs.existsSync(path.join(src, "antigravity-oauth-token")));
-  const killed = path.join(tmp, "private-b");
+});
+
+test("privateProfile leaves an interrupt to another listener and re-raises it only without one (A2)", () => {
+  const src = fs.mkdtempSync(path.join(tmp, "profile-src-"));
+  fs.writeFileSync(path.join(src, "antigravity-oauth-token"), "x");
   const mod = new URL("../adapters/antigravity.mjs", import.meta.url).href;
-  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `import { privateProfile } from ${JSON.stringify(mod)}; privateProfile(${JSON.stringify(src)}, ${JSON.stringify(killed)}); process.kill(process.pid, "SIGTERM"); setTimeout(() => {}, 5000);`]);
-  assert.equal(child.signal, "SIGTERM", String(child.stderr));
-  assert.deepEqual(fs.readdirSync(killed), ["settings.json"]);
+  const run = (dest, listener) => spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { existsSync } from "node:fs"; import { privateProfile } from ${JSON.stringify(mod)};
+    let n = 0; ${listener ? 'process.on("SIGTERM", () => { n++; });' : ""}
+    privateProfile(${JSON.stringify(src)}, ${JSON.stringify(dest)});
+    process.kill(process.pid, "SIGTERM");
+    setTimeout(() => { console.log(n, existsSync(${JSON.stringify(dest)})); process.exit(0); }, 200);`], { encoding: "utf8" });
+  const alone = run(path.join(tmp, "private-b"), false);
+  assert.equal(alone.signal, "SIGTERM", alone.stderr);
+  assert.equal(fs.existsSync(path.join(tmp, "private-b")), false);
+  const shared = run(path.join(tmp, "private-c"), true);
+  assert.equal(shared.stdout.trim(), "1 false", shared.stderr);
+});
+
+ctest("cli: interrupting a run kills the detached runtime before removing the token copy (X2/A1)", async () => {
+  const token = path.join(profileAcp, "antigravity-oauth-token"), pidFile = path.join(tmp, "writer.pid");
+  const tempDir = fs.mkdtempSync(path.join(tmp, "interrupt-"));
+  fs.writeFileSync(token, "t3-sign-in");
+  const args = { host: "antigravity", repo, rev, diff: diffPath, scope: ["src/a.ts", "src/b.ts"], context: [], checklist: [], brief: briefPath, out: path.join(tmp, "out-interrupt"), dimensions: DIMS };
+  const pol = policy({ runtime: { ...policy().hosts.antigravity.runtime, runtime_root: cliRoot } });
+  const mod = new URL("../lib/run.mjs", import.meta.url).href;
+  const runner = spawn(process.execPath, ["--input-type=module", "-e", `import { runReview } from ${JSON.stringify(mod)}; await runReview(${JSON.stringify(args)}, ${JSON.stringify(pol)}, ${JSON.stringify(policyPath)});`],
+    { env: { ...process.env, TMPDIR: tempDir, FAKE_AGY: JSON.stringify({ tokenWriter: pidFile }) }, stdio: "ignore" });
+  const exited = new Promise((r) => runner.on("exit", (code, signal) => r(signal ?? code)));
+  const copies = () => fs.readdirSync(tempDir, { recursive: true }).filter((f) => String(f).includes("antigravity-oauth-token"));
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const wait = async (ok) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 50)); return ok(); };
+  let pid = 0;
+  try {
+    assert.ok(await wait(() => fs.existsSync(pidFile) && copies().length === 1), "the runtime holds a token copy");
+    pid = Number(fs.readFileSync(pidFile, "utf8"));
+    runner.kill("SIGTERM");
+    assert.equal(await exited, "SIGTERM");
+    assert.ok(await wait(() => !alive(pid)), "the runtime is stopped");
+    assert.deepEqual(copies(), []);
+    assert.equal(fs.readFileSync(token, "utf8"), "t3-sign-in");
+  } finally {
+    runner.kill("SIGKILL");
+    if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+    fs.rmSync(token, { force: true });
+    execFileSync("chmod", ["-R", "u+w", tempDir]); // an interrupted run leaves its read-only snapshot behind
+  }
 });
 
 test("isAgy matches the 1.4 server, the 1.5 `antigravity acp` process and this run's executable", () => {

@@ -109,19 +109,23 @@ export const usesFileSignIn = (acpDir) => TOKEN_FILES.slice(0, 2).some((name) =>
 /**
  * Give the reviewer its own profile folder: the sign-in files, installation id and settings, copied as bytes (0600).
  * agy then refreshes, rewrites or deletes only its copy, so a review can never sign T3 out. Returns a function that
- * removes the token copies; it also runs when this process exits or is interrupted before the normal cleanup.
+ * removes the folder. When this process exits or is interrupted before that, `stopWriter` (must kill the runtime
+ * synchronously) runs first: a live runtime could otherwise write a refreshed token back. An interrupt is re-raised
+ * only when no other listener handles it.
  */
-export function privateProfile(acpDir, dest) {
+export function privateProfile(acpDir, dest, stopWriter = () => {}) {
   fs.mkdirSync(dest, { mode: 0o700 });
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
-  const removeTokens = () => { for (const name of TOKEN_FILES) fs.rmSync(path.join(dest, name), { force: true }); };
-  const onSignal = (sig) => { dispose(); process.kill(process.pid, sig); };
   const dispose = () => {
-    process.removeListener("exit", removeTokens);
+    process.removeListener("exit", interrupted);
     for (const sig of signals) process.removeListener(sig, onSignal);
-    removeTokens();
+    fs.rmSync(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   };
-  process.on("exit", removeTokens);
+  const interrupted = () => { try { stopWriter(); } finally { dispose(); } };
+  const onSignal = (sig) => {
+    try { interrupted(); } finally { if (process.listenerCount(sig) === 0) process.kill(process.pid, sig); }
+  };
+  process.on("exit", interrupted);
   for (const sig of signals) process.on(sig, onSignal);
   try {
     for (const name of [...TOKEN_FILES, "installation_id", "settings.json"]) {
@@ -504,7 +508,7 @@ export async function run(ctx) {
     while ((nl = logBuf.indexOf("\n")) !== -1) { const line = logBuf.slice(0, nl); logBuf = logBuf.slice(nl + 1); onStderrLine(line); }
   };
   // Where this run's sessions live: the T3 profile when linked, or the private profile (set in main).
-  let workDir = acpDir, dropTokenCopies = null;
+  let workDir = acpDir, dropPrivateProfile = null;
   const sessionDb = (id) => path.join(workDir, "conversations", id + ".db");
 
   // Generation rows have no prompt identifier. On 1.5 every actual prompt, including a
@@ -580,7 +584,8 @@ export async function run(ctx) {
     const fileSignIn = cli && usesFileSignIn(acpDir);
     if (fileSignIn) {
       const dest = path.join(home, "antigravity-acp");
-      dropTokenCopies = privateProfile(acpDir, dest);
+      // The child is not reaped before exitInfo is set, so its pid still names our process group.
+      dropPrivateProfile = privateProfile(acpDir, dest, () => { if (child?.pid && !exitInfo) process.kill(-child.pid, "SIGKILL"); });
       workDir = dest;
     } else fs.symlinkSync(acpDir, path.join(home, "antigravity-acp"));
     let shimDir = null;
@@ -850,7 +855,7 @@ export async function run(ctx) {
     if (authRequired && !reasons.includes("auth_required")) reasons.push("auth_required");
     // Isolated home: unlink the symlink itself (never recurse through it), then remove the rest.
     try {
-      dropTokenCopies?.();
+      dropPrivateProfile?.();
       if (home) {
         const link = path.join(home, "antigravity-acp");
         if (out.isolation) out.isolation.configDirCreatedByServer = fs.existsSync(path.join(home, "config"));

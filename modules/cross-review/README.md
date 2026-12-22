@@ -349,7 +349,8 @@ Known gaps (also written into each run's `hostLimits`):
 - Antigravity 1.5 ignores the `enabledTools` allowlist: the tool restriction is the audit (after the
   fact) plus rejected permissions for edits and commands. When T3 keeps its Google sign-in
   in a token file, 1.5 runs in a private profile with copies of the sign-in files (0600, removed at the
-  end of the run and on `SIGINT`/`SIGTERM`/`SIGHUP`; a `SIGKILL` can leave them in the temp folder). A
+  end of the run and, after killing the runtime, on `SIGINT`/`SIGTERM`/`SIGHUP`; a `SIGKILL` of the
+  runner can leave them in the temp folder). A
   review therefore cannot change T3's sign-in: agy before 1.5.25 deleted T3's token file and signed it
   out. Without a token file (older T3) 1.5 links the profile and uses the OS keyring entry T3 uses.
 

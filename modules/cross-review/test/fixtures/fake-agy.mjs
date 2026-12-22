@@ -79,6 +79,11 @@ process.stdin.setEncoding("utf8").on("data", (c) => {
       else if (CLI) {
         if (fs.readFileSync(token, "utf8") !== "t3-sign-in") process.exit(4);
         fs.writeFileSync(token, "");
+        // A refresh that never stops landing (and recreates the folder): only a kill ends this process.
+        if (cfg.tokenWriter) {
+          fs.writeFileSync(cfg.tokenWriter, String(process.pid));
+          for (;;) { try { fs.mkdirSync(path.dirname(token), { recursive: true }); fs.writeFileSync(token, "refreshed"); } catch {} }
+        }
       }
       if (cfg.browser) { spawnSync("open", ["https://accounts.google.com/o/oauth2/auth?x=1"], { stdio: "ignore" }); send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "No browser is available here to sign in" } }); }
       else reply({});
