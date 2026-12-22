@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPolicy, defaultPolicyPath } from "../lib/policy.mjs";
 import { runReview } from "../lib/run.mjs";
-import { buildEnv, exitReason, findRuntime, installationRoots, isAgy, launchArgs, planTurns, preflightReserve, stopGroup, totalBudget, turnRule } from "../adapters/antigravity.mjs";
+import { buildEnv, exitReason, findRuntime, installationRoots, isAgy, launchArgs, planTurns, preflightReserve, stopGroup, totalBudget, turnRule, usesFileSignIn } from "../adapters/antigravity.mjs";
 import { buildPrompt } from "../lib/inputs.mjs";
 import { countGenerations, decodeGeneration, normalizeModelName, protoFields } from "../lib/agy-session-db.mjs";
 import { plan, planForInstallation } from "../lib/plan.mjs";
@@ -427,6 +427,33 @@ ctest("cli layout: env drops inherited Antigravity variables, adds the update/br
   assert.equal(env.CHROME_CRASHPAD_PIPE_NAME, undefined);
   assert.equal(env.GOOGLE_API_KEY, undefined);
   assert.equal(buildEnv({ PATH: "/usr/bin" }, { geminiHome: "/h", tmpDir: "/t", harness: "/hx" }).ANTIGRAVITY_HARNESS_PATH, "/hx");
+});
+
+test("cli env forces file sign-in only when the profile holds a token file; an inherited value never decides", () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "sign-in-"));
+  const opts = { geminiHome: "/h", tmpDir: "/t", harness: "/hx", layout: "cli", passthrough: ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] };
+  const forced = (o) => buildEnv({ PATH: "/usr/bin", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0" }, { ...opts, ...o }).AGY_CLI_FORCE_FILE_TOKEN_STORAGE;
+  assert.equal(usesFileSignIn(dir), false);
+  assert.equal(forced({ fileSignIn: false }), undefined);
+  for (const name of ["antigravity-oauth-token", "antigravity-oauth-token-unified"]) {
+    fs.writeFileSync(path.join(dir, name), "x");
+    assert.equal(usesFileSignIn(dir), true, name);
+    fs.rmSync(path.join(dir, name));
+  }
+  assert.equal(forced({ fileSignIn: true }), "1");
+  assert.equal(forced({ fileSignIn: true, layout: "par" }), undefined);
+});
+
+ctest("cli: a review leaves T3's token file in the linked profile (T3 stays signed in)", async () => {
+  const token = path.join(profileAcp, "antigravity-oauth-token");
+  fs.writeFileSync(token, "t3-sign-in");
+  try {
+    const ev = await goCli();
+    assert.equal(ev.status, "complete", ev.incompleteReasons.join());
+    assert.equal(ev.isolation.signInStorage, "profile token file");
+    assert.equal(fs.readFileSync(token, "utf8"), "t3-sign-in");
+  } finally { fs.rmSync(token, { force: true }); }
+  assert.equal((await goCli()).isolation.signInStorage, "OS keyring");
 });
 
 test("isAgy matches the 1.4 server, the 1.5 `antigravity acp` process and this run's executable", () => {

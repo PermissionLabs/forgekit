@@ -347,8 +347,10 @@ Known gaps (also written into each run's `hostLimits`):
   runtime versions. The ≤1.4 proxy's 300 s per-call time-to-first-byte limit is why reviews on that
   runtime run in dimension-group turns; 1.5 has no such wall and runs one turn.
 - Antigravity 1.5 ignores the `enabledTools` allowlist: the tool restriction is the audit (after the
-  fact) plus rejected permissions for edits and commands. 1.5 signs in through the OS keyring entry T3
-  uses, not through files in the linked profile.
+  fact) plus rejected permissions for edits and commands. 1.5 signs in the way T3 does: when
+  the linked profile holds a token file, the child runs with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and
+  uses (and may refresh) that file; otherwise it uses the OS keyring entry. Without the setting, agy
+  before 1.5.25 deleted the token file on a keyring refresh, which signed T3 out.
 
 ## Tests
 

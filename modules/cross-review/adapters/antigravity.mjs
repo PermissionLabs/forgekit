@@ -2,7 +2,8 @@
 // Two runtime layouts are supported (findRuntime):
 //  - "cli" (T3 runtime 1.5+): versions/<releaseId>/.install-complete.json names the executable (`antigravity`);
 //    it is started as `antigravity acp --gemini-dir <isolated home> --app-data-dir antigravity-acp --log-file <tmp>
-//    --disable-telemetry`. No local proxy; sign-in comes from the OS keyring (or the profile dir) as in T3.
+//    --disable-telemetry`. No local proxy; sign-in comes from the profile's token file, or from the OS keyring when
+//    the profile has none, as in T3 (usesFileSignIn).
 //  - "par" (runtime <= 1.4): versions/<version>/agy_acp_server.par with the Python proxy.
 // Ported from the proven view_file runner (ag-review-vf.ts, cycles r5-r8). Rules it enforces:
 //  - Isolated GEMINI_HOME holding only an `antigravity-acp` symlink to the T3 profile (no config/, so no global
@@ -81,7 +82,7 @@ export const REMOVED_ENV = new Set([
   "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_GENAI_USE_VERTEXAI", "GCLOUD_PROJECT",
   "CLOUDSDK_CORE_PROJECT", "AGY_ACP_CCPA_PROJECT", "AGY_ACP_ENABLE_OAUTH", "GEMINI_HOME",
   "AGY_ACP_FORCE_FILE_STORAGE", "ANTIGRAVITY_HARNESS_PATH", "BROWSER", "PYTHONUNBUFFERED", "ELECTRON_RUN_AS_NODE",
-  "AGY_CLI_DISABLE_AUTO_UPDATE", "CHROME_CRASHPAD_PIPE_NAME",
+  "AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "CHROME_CRASHPAD_PIPE_NAME",
 ]);
 const BROWSER_MARKER = "__CROSS_REVIEW_AUTH_URL__";
 const AUTH_PREFIX = "Open the following link to authenticate the ACP server: ";
@@ -98,11 +99,19 @@ export function sessionNewParams(cwd) {
 }
 
 /**
+ * True when T3 keeps this profile's Google sign-in in a token file (current T3) instead of the OS keyring (older
+ * T3). Only the name is checked; the file is never opened.
+ */
+export function usesFileSignIn(acpDir) {
+  return ["antigravity-oauth-token", "antigravity-oauth-token-unified"].some((name) => fs.existsSync(path.join(acpDir, name)));
+}
+
+/**
  * Child environment (X34): the same minimal allowlist as every reviewer (scrubEnv: BASE_ENV, LC_*, and
  * hosts.antigravity.env_passthrough), then the provider-credential denylist (it wins over passthrough), then the
  * isolation variables below.
  */
-export function buildEnv(base, { geminiHome, tmpDir, harness, layout = "par", shimDir = null, passthrough = [] }) {
+export function buildEnv(base, { geminiHome, tmpDir, harness, layout = "par", shimDir = null, fileSignIn = false, passthrough = [] }) {
   const q = (s) => `'${s.replaceAll("'", `'"'"'`)}'`;
   const helper = `process.stderr.on("error",()=>process.exit(0)).write("${BROWSER_MARKER}"+"\\n",()=>process.exit(0))`;
   const env = {};
@@ -118,6 +127,9 @@ export function buildEnv(base, { geminiHome, tmpDir, harness, layout = "par", sh
   if (layout === "par") env.ANTIGRAVITY_HARNESS_PATH = harness;
   else {
     env.AGY_CLI_DISABLE_AUTO_UPDATE = "1";
+    // The 1.5 CLI ignores AGY_ACP_FORCE_FILE_STORAGE. Left to the keyring, agy before 1.5.25 deletes the token file
+    // when it refreshes the keyring token; that file is T3's own sign-in (linked profile), so T3 is signed out.
+    if (fileSignIn) env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
     // The 1.5 CLI ignores BROWSER: `open`/`xdg-open` on PATH are shims that only record the attempt (no URL).
     if (shimDir) { const pk = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH"; env[pk] = env[pk] ? `${shimDir}${path.delimiter}${env[pk]}` : shimDir; }
   }
@@ -549,9 +561,10 @@ export async function run(ctx) {
     // Same guard the other adapters run before spawning (run.mjs re-checks the reported argv afterwards).
     const bypass = bypassFlags(args);
     if (bypass.length) { reasons.push(`bypass_flags_in_argv:${bypass.join(",")} (refused before spawn)`); return; }
-    out.isolation = { geminiHome: home, antigravityAcpLink: acpDir, cwd, clientCapabilities: CLIENT_CAPABILITIES, sessionMeta: { antigravity: { enabledTools: ENABLED_TOOLS } }, enabledToolsEnforcedBy: cli ? "audit only (1.5 ignores enabledTools)" : "runtime + audit", permissionPolicy: "reject_once", runtime: version, layout, browserShim: shimDir };
+    const fileSignIn = cli && usesFileSignIn(acpDir);
+    out.isolation = { geminiHome: home, antigravityAcpLink: acpDir, cwd, clientCapabilities: CLIENT_CAPABILITIES, sessionMeta: { antigravity: { enabledTools: ENABLED_TOOLS } }, enabledToolsEnforcedBy: cli ? "audit only (1.5 ignores enabledTools)" : "runtime + audit", permissionPolicy: "reject_once", runtime: version, layout, browserShim: shimDir, ...(cli ? { signInStorage: fileSignIn ? "profile token file" : "OS keyring" } : {}) };
     psBefore = psList().filter((p) => isAgy(p.cmd, serverBin)).map((p) => p.pid);
-    const env = buildEnv(process.env, { geminiHome: home, tmpDir, harness: path.join(runtimeDir, "localharness_external"), layout, shimDir, passthrough: pin.envPassthrough ?? pin.config.env_passthrough ?? [] });
+    const env = buildEnv(process.env, { geminiHome: home, tmpDir, harness: path.join(runtimeDir, "localharness_external"), layout, shimDir, fileSignIn, passthrough: pin.envPassthrough ?? pin.config.env_passthrough ?? [] });
     spawnedOwnershipMs = ownershipTimeMs();
     child = spawn(serverBin, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     child.on("exit", (code, signal) => { exitInfo = { code, signal, atMs: ms(), wall: Date.now(), ownershipMs: ownershipTimeMs(), duringCleanup: cleanupStartedWall !== null }; failPending(`agent exited (${code ?? signal})`); resolveExited(); });
