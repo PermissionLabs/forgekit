@@ -45,13 +45,14 @@ A `SIGKILL` of the runner can leave the token copy in the user's private temp fo
 
 - Live, agy 1.5.18, a temporary token copy with a past expiry and file storage forced: signed in, refreshed,
   file kept, keyring entry and T3's file unchanged. The refresh token stayed the same, so T3's file stays valid.
+- Live, no token file (T3 signed out at the time of r3): the linked profile and OS keyring still complete a review.
 - `node --test modules/cross-review/test/*.test.mjs`: 184 tests, 183 pass, 0 fail, 1 skipped.
 - The fake 1.5 runtime now deletes the token without the setting and empties it with the setting, so the
   regression test fails for both the original code and the first version.
 - Interrupt test: the fake runtime rewrites the token without pause and ends only when killed. It passed 20 of 20
   repeats, and fails when the runtime is not stopped. It does not tell "delete, then kill" from "kill, then
   delete" (the gap is too short), so that order rests on the code. The listener test fails if the signal is
-  always re-raised.
+  always re-raised or if an error from the kill escapes.
 
 ## Review Cycles
 
@@ -59,3 +60,4 @@ A `SIGKILL` of the runner can leave the token copy in the user's private temp fo
 | --- | --- | --- | --- |
 | r1 | `6aeb489`..`b578968` | Codex `gpt-6.1-sol` high, Antigravity `gemini-4-neon` high (author Claude) | both `complete`. Antigravity pass, 0 findings. Codex X1 (med): concurrent refresh of the shared file on 1.5.18. `fixed` with the private profile |
 | r2 | `6aeb489`..`cb29a06` | same hosts and models | both `complete`, X1 verified by both. Codex X2 and Antigravity A1 (med, same defect): an interrupt left the detached runtime alive, which could write the token back. `fixed`: killed first, folder removed. Antigravity A2 (low): signal re-raised although another listener handles it. `fixed` |
+| r3 | `6aeb489`..`b98c438` | same hosts and models | both `complete`; X2, A1, A2 verified by both. Codex pass, 0 findings. Antigravity A3 (low): a kill of an already gone runtime could throw out of the handler. A4 (low): the interrupt test could read the pid file before it was written. Both `fixed` |

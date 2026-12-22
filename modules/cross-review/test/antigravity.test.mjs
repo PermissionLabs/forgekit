@@ -486,7 +486,8 @@ test("privateProfile leaves an interrupt to another listener and re-raises it on
   const run = (dest, listener) => spawnSync(process.execPath, ["--input-type=module", "-e", `
     import { existsSync } from "node:fs"; import { privateProfile } from ${JSON.stringify(mod)};
     let n = 0; ${listener ? 'process.on("SIGTERM", () => { n++; });' : ""}
-    privateProfile(${JSON.stringify(src)}, ${JSON.stringify(dest)});
+    // The runtime may already be gone when the signal arrives: a failing kill must not escape (A3).
+    privateProfile(${JSON.stringify(src)}, ${JSON.stringify(dest)}, () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); });
     process.kill(process.pid, "SIGTERM");
     setTimeout(() => { console.log(n, existsSync(${JSON.stringify(dest)})); process.exit(0); }, 200);`], { encoding: "utf8" });
   const alone = run(path.join(tmp, "private-b"), false);
@@ -511,7 +512,7 @@ ctest("cli: interrupting a run kills the detached runtime before removing the to
   const wait = async (ok) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 50)); return ok(); };
   let pid = 0;
   try {
-    assert.ok(await wait(() => fs.existsSync(pidFile) && copies().length === 1), "the runtime holds a token copy");
+    assert.ok(await wait(() => fs.existsSync(pidFile) && Number(fs.readFileSync(pidFile, "utf8")) > 0 && copies().length === 1), "the runtime holds a token copy");
     pid = Number(fs.readFileSync(pidFile, "utf8"));
     runner.kill("SIGTERM");
     assert.equal(await exited, "SIGTERM");

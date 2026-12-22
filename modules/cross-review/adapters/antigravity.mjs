@@ -121,7 +121,10 @@ export function privateProfile(acpDir, dest, stopWriter = () => {}) {
     for (const sig of signals) process.removeListener(sig, onSignal);
     fs.rmSync(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   };
-  const interrupted = () => { try { stopWriter(); } finally { dispose(); } };
+  const interrupted = () => {
+    try { stopWriter(); } catch { /* the runtime is already gone (ESRCH, EPERM for an unreaped group) */ }
+    dispose();
+  };
   const onSignal = (sig) => {
     try { interrupted(); } finally { if (process.listenerCount(sig) === 0) process.kill(process.pid, sig); }
   };
