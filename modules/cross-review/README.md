@@ -201,8 +201,9 @@ produces (`exec`, `-m`, `-c` = exactly the `allowedConfig` values and all of the
 (e.g. the permission profile), is refused. The reported argv is re-checked the same way after the run. Antigravity ≤1.4 has no argv beyond the
 server binary; the 1.5 argv (`acp --gemini-dir … --app-data-dir antigravity-acp --log-file … --disable-telemetry`)
 is checked against the bypass list before spawn. The
-snapshot hash is compared before/after. Token files (`~/.codex/auth.json`, Claude credentials,
-`acp_token.json`) are never opened by the runner.
+snapshot hash is compared before/after. The runner never opens `~/.codex/auth.json` or the Claude
+credentials. Antigravity's sign-in files are at most copied as bytes into the run's private profile
+(1.5 with a T3 token file, see the known gaps below); no token file is ever parsed or logged.
 
 **Codex OS sandbox (primary control).** Codex runs every model command under its own macOS
 Seatbelt profile. The runner generates that profile as a Codex permission profile and passes it

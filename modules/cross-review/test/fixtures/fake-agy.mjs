@@ -16,7 +16,7 @@
 //   noDb: true (no session database at all), noTrajSid: true (trajectory metadata without the session id),
 //   lateGen: true (turn 0 commits a second generation during the next prompt), idless: {turn: true} (a read_file
 //   tool_call without toolCallId), namelessSteps: {turn: true} (a nameless "view_file" call without a path that a
-//   later update renames to update_steps), garbage: {turn: true} (a non-JSON stdout line before the reply, X35),
+//   later update renames to update_steps), flushMs: n (each generation row is committed n ms after the reply), garbage: {turn: true} (a non-JSON stdout line before the reply, X35),
 //   escapeStdio: true (on stdin end, a detached descendant outside the group keeps stdout/stderr open for 6 s, X36),
 //   nonRpc: {turn: true} (a JSON line that is not a JSON-RPC 2.0 message), trailingStdout: "text" (written without a
 //   newline at stdin end, right before exit; A87; `__SID__` becomes the current session id), rawStdout: {turn: "line"}
@@ -42,7 +42,7 @@ const varint = (x) => { const o = []; while (x > 127) { o.push((x & 127) | 128);
 const enc = (fields) => Buffer.concat(fields.map(([n, v]) => { const b = Buffer.isBuffer(v) ? v : Buffer.from(String(v)); return Buffer.concat([varint(n * 8 + 2), varint(b.length), b]); }));
 const errOut = (text, cb) => { if (CLI) { fs.appendFileSync(logFile, text); cb?.(); } else process.stderr.write(text, cb); };
 const firstSid = "11111111-1111-4111-8111-111111111111";
-let SID = firstSid, sessionCount = 0, lateWrite;
+let SID = firstSid, sessionCount = 0, lateWrite, flushAfterReply;
 const dbs = [];
 let model = "default-model", thinking = "low", cwd = null, turn = 0, findingsSoFar = 0;
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
@@ -130,7 +130,10 @@ process.stdin.setEncoding("utf8").on("data", (c) => {
       let err = "";
       if (!CLI && !has(cfg.noProxy, t)) err += `I1126 proxy.go:1] Proxy extracted model from path: ${cfg.proxyModel ?? `${model}-${thinking}`}\n`;
       const gen = () => enc([[1, enc([[19, cfg.genModel ?? model], [21, cfg.genDisplay ?? `${model} (${thinking})`]])]]);
-      if (CLI && db && !has(cfg.noGen, t)) db.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(t * 10, gen());
+      if (CLI && db && !has(cfg.noGen, t)) {
+        const own = db, row = gen(), commit = () => own.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(t * 10, row);
+        if (cfg.flushMs) flushAfterReply = () => setTimeout(commit, cfg.flushMs); else commit();
+      }
       if (CLI && db && cfg.lateGen && t === 0) {
         // The first session commits while the next prompt is already running.
         const first = db, row = cfg.lateWrongModel ? enc([[1, enc([[19, "other"], [21, "Other (High)"]])]]) : gen();
@@ -164,6 +167,7 @@ function answer(t, text, id) {
   if (cfg.clientRpc?.[t]) send({ jsonrpc: "2.0", id: `rpc${t}`, method: cfg.clientRpc[t], params: { sessionId: SID, path: "/etc/hosts" } });
   if (cfg.error?.[t]) send({ jsonrpc: "2.0", id, error: { code: -32000, message: cfg.error[t] } });
   else reply({ stopReason: cfg.stopReason?.[t] ?? "end_turn", usage: { totalTokens: 10, inputTokens: 7, outputTokens: 3 } });
+  if (flushAfterReply) { flushAfterReply(); flushAfterReply = null; }
 }
 process.stdin.on("end", () => {
   for (const handle of dbs) handle.close();

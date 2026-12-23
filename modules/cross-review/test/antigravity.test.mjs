@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPolicy, defaultPolicyPath } from "../lib/policy.mjs";
 import { runReview } from "../lib/run.mjs";
-import { buildEnv, exitReason, findRuntime, installationRoots, isAgy, launchArgs, planTurns, preflightReserve, stopGroup, totalBudget, turnRule, privateProfile, usesFileSignIn } from "../adapters/antigravity.mjs";
+import { buildEnv, exitReason, findRuntime, installationRoots, isAgy, launchArgs, planTurns, preflightReserve, stopGroup, timings, totalBudget, turnRule, privateProfile, usesFileSignIn } from "../adapters/antigravity.mjs";
 import { buildPrompt } from "../lib/inputs.mjs";
 import { countGenerations, decodeGeneration, normalizeModelName, protoFields } from "../lib/agy-session-db.mjs";
 import { plan, planForInstallation } from "../lib/plan.mjs";
@@ -405,6 +405,12 @@ test("planTurns and findRuntime", () => {
 const goCli = (fake = {}, over = {}, extra = {}) => go(fake, { runtime: { ...policy().hosts.antigravity.runtime, runtime_root: cliRoot }, ...over }, extra);
 // Two cli turns (explicit groups) for the per-turn checks; the shipped cli policy runs one turn.
 const goCli2 = (fake = {}, over = {}) => goCli(fake, { groups: [["correctness"], ["tests"]], ...over });
+// For runs whose generation row never comes: the outcome is the same after 0.3 s as after the shipped 10 s.
+const briefWait = async (run) => {
+  const shipped = timings.generationWaitMs;
+  timings.generationWaitMs = 300;
+  try { return await run(); } finally { timings.generationWaitMs = shipped; }
+};
 
 ctest("cli layout: findRuntime reads .install-complete.json, picks the highest valid version, skips bad records", () => {
   const r = findRuntime(cliRoot);
@@ -597,26 +603,34 @@ ctest("cli layout: a renamed display name needs the pinned model id, a policy en
 });
 
 ctest("cli layout: a turn without a generation record, a different model or level, or no database -> incomplete", async () => {
-  withheld(await goCli2({ noGen: [1] }), /model_unconfirmed:group:tests/);
-  withheld(await goCli({ noGen: [0] }), /model_unconfirmed:group:correctness\+tests/);
+  withheld(await briefWait(() => goCli2({ noGen: [1] })), /model_unconfirmed:group:tests/);
+  withheld(await briefWait(() => goCli({ noGen: [0] })), /model_unconfirmed:group:correctness\+tests/);
   withheld(await goCli({ genDisplay: "Gemini 4 Neon (Low)" }), /generation_model_mismatch:gemini-4-neon\/gemini-4-neon-low/);
   withheld(await goCli({ genModel: "gemini-3.8-flash" }), /generation_model_mismatch:gemini-3\.8-flash/);
-  withheld(await goCli2({ noGen: [0, 1] }), /model_unconfirmed:group:correctness/);
-  const nodb = await goCli({ noDb: true });
+  withheld(await briefWait(() => goCli2({ noGen: [0, 1] })), /model_unconfirmed:group:correctness/);
+  const nodb = await briefWait(() => goCli({ noDb: true }));
   withheld(nodb, /model_unconfirmed:.*session database missing/);
   assert.equal(nodb.extra.sessionCleanup.skipped, ".meta and session database missing");
 });
 
+ctest("cli layout: a generation row flushed after the reply is waited for, up to the shipped 10 s", async () => {
+  assert.equal(timings.generationWaitMs, 10_000);
+  const ev = await goCli({ flushMs: 1000 });
+  assert.equal(ev.status, "complete", ev.incompleteReasons.join());
+  assert.deepEqual(ev.attempts.map((a) => a.generationModels), [["gemini-4-neon/gemini-4-neon-high"]]);
+  withheld(await briefWait(() => goCli({ flushMs: 5000 })), /model_unconfirmed:group:correctness\+tests/);
+});
+
 ctest("cli layout: a late generation of one turn never confirms a later turn without its own (X27/A76)", async () => {
   const split = goCli2;
-  const ev = await split({ lateGen: true, noGen: [1] });
+  const ev = await briefWait(() => split({ lateGen: true, noGen: [1] }));
   withheld(ev, /model_unconfirmed:/);
   assert.ok(ev.incompleteReasons.includes(`model_unconfirmed:${ev.attempts[1].label}`));
   assert.equal(ev.attempts[0].generationModels.length, 2);
   assert.deepEqual(ev.attempts[1].generationModels, []);
   assert.equal((await split({ lateGen: true })).status, "complete");
 
-  const retry = await goCli({ invalid: [0], lateGen: true, noGen: [1] });
+  const retry = await briefWait(() => goCli({ invalid: [0], lateGen: true, noGen: [1] }));
   withheld(retry, /model_unconfirmed:.*:retry/);
   assert.notEqual(retry.attempts[0].sessionId, retry.attempts[1].sessionId);
   assert.equal((await goCli({ invalid: [0] })).status, "complete");

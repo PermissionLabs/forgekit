@@ -47,6 +47,9 @@ export const ENABLED_TOOLS = ["view_file"];
 // The adapter builds its own text block per turn and applies hosts.antigravity.max_prompt_text_bytes to each one
 // (run.mjs then leaves the common prompt unbudgeted for this host and records res.promptBudget).
 export const promptBudget = "per_turn";
+// How long finish() waits for the 1.5 runtime to flush a missing generation row. No policy key or environment
+// variable reaches it; only tests shorten it, for runs whose row never comes.
+export const timings = { generationWaitMs: 10_000 };
 
 /** The rule appended to a turn's first text block (dimensions, files, id start, prior coverage). */
 export function turnRule({ dims, files }, { prefix, turnStart, last, mustCover = [], priorIds = [] }) {
@@ -336,7 +339,8 @@ export async function run(ctx) {
   const expectedDisplays = new Set([expectedProxyModel, ...(pin.config.display_names ?? []).map((n) => normalizeModelName(`${n} (${thinking})`))]);
   const scopeFiles = input.files.filter((f) => f.kind === "scope");
 
-  // ---- runtime + profile (directory names only; files inside are never opened, except a session's .meta/.db)
+  // ---- runtime + profile (directory names only; files inside are not opened, except a session's .meta/.db and,
+  // when T3 signs in through a token file, the sign-in files privateProfile() copies as bytes)
   const roots = installationRoots(rt);
   const runtime = findRuntime(roots.runtime);
   const { root: runtimeRoot, version, layout } = runtime;
@@ -768,7 +772,7 @@ export async function run(ctx) {
       // The runtime may flush asynchronously after end_turn. Wait once for each
       // attempt to have evidence, then read every row after process shutdown.
       if (cli && !reasons.length) {
-        const until = Math.min(deadline, Date.now() + 10_000);
+        const until = Math.min(deadline, Date.now() + timings.generationWaitMs);
         const missing = new Set(out.attempts.map(rec => rec.sessionId));
         while (missing.size && !exitInfo && Date.now() < until) {
           for (const id of missing) {
