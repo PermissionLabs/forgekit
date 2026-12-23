@@ -47,14 +47,6 @@ export const ENABLED_TOOLS = ["view_file"];
 // The adapter builds its own text block per turn and applies hosts.antigravity.max_prompt_text_bytes to each one
 // (run.mjs then leaves the common prompt unbudgeted for this host and records res.promptBudget).
 export const promptBudget = "per_turn";
-// How long finish() waits for the 1.5 runtime to flush a missing generation row.
-export const GENERATION_WAIT_MS = 10_000;
-let generationWaitMs = GENERATION_WAIT_MS;
-/** Tests only (`node --test`): a shorter wait for runs whose row never comes. No argument restores the shipped wait. */
-export function setGenerationWaitForTest(ms = GENERATION_WAIT_MS) {
-  if (!process.env.NODE_TEST_CONTEXT) throw new Error("setGenerationWaitForTest works only under node --test");
-  generationWaitMs = ms;
-}
 
 /** The rule appended to a turn's first text block (dimensions, files, id start, prior coverage). */
 export function turnRule({ dims, files }, { prefix, turnStart, last, mustCover = [], priorIds = [] }) {
@@ -778,7 +770,7 @@ export async function run(ctx) {
       // The runtime may flush asynchronously after end_turn. Wait once for each
       // attempt to have evidence, then read every row after process shutdown.
       if (cli && !reasons.length) {
-        const until = Math.min(deadline, Date.now() + generationWaitMs);
+        const until = Math.min(deadline, Date.now() + 10_000);
         const missing = new Set(out.attempts.map(rec => rec.sessionId));
         while (missing.size && !exitInfo && Date.now() < until) {
           for (const id of missing) {

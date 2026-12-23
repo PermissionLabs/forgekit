@@ -11,10 +11,9 @@ Two follow-ups from [agy-file-sign-in](agy-file-sign-in.md) and its oti-root pin
 ## Change
 
 - README and the comment in `adapters/antigravity.mjs` say what is copied and that no token file is parsed or logged.
-- The wait for a missing generation row stays 10 s (`GENERATION_WAIT_MS`). `setGenerationWaitForTest` shortens it and
-  throws outside `node --test`. The two tests use 0.3 s, only for the six runs whose row never comes.
-- New test: a row flushed 1 s after the reply is accepted with the shipped 10 s, and the wait really ends when it is
-  shortened. Before this no test covered the wait itself.
+- The adapter's 10 s wait for a missing generation row is unchanged and has no setting. For the six runs whose row
+  never comes, the two tests move the clock 2 s with each 200 ms poll and check that the wait still adds up to 10 s.
+- New test: a row flushed 1 s after the reply is accepted. Before this no test covered the wait itself.
 
 ## Not changed
 
@@ -24,15 +23,17 @@ Two follow-ups from [agy-file-sign-in](agy-file-sign-in.md) and its oti-root pin
 
 Local on a busy machine (load 14-24, Node 22.23.5):
 
-- `antigravity.test.mjs`: 54 pass. The two tests went from 42.0 s and 22.5 s to 4.7 s and 4.3 s.
+- `antigravity.test.mjs`: 53 pass. The two tests went from 42.0 s and 22.5 s to 7.1 s and 5.6 s; 12 copies of the
+  three wait tests at once all passed.
 - The other seven test files: 130 pass, 0 fail, 2 skipped. An earlier run under the same load had one failure in
   `proc.test.mjs` (`a setsid'd descendant holding the pipes cannot hang the runner`). That test and the code it
   covers are unchanged; it kills a child after 200 ms, too early under this load. It then passed 8 of 8 runs.
-- The new tests fail when the wait is removed, when it is fixed at 10 s again, and when the `node --test` guard is removed.
+- The tests fail when the wait is removed, halved or doubled.
 - Hosted `modules` job at `3d4a045`: passed in 3:43 (4:52 at `e6bb863`).
 
 ## Review Cycles
 
 | Cycle | Range | Reviewers | Result |
 | --- | --- | --- | --- |
-| r1 | `e6bb863`..`3d4a045` | Codex `gpt-6.1-sol` high, Antigravity `gemini-4-neon` high (author Claude) | both `complete`, verdict fix. X1 (med): the wait was a mutable export, changeable outside tests. `fixed`: setter that throws outside `node --test`. A1 (low): a second "never opens token files" in the README. `fixed`, also in `lib/sandbox.mjs`. A2 (low): the adapter comment left out some opened files. `fixed` |
+| r1 | `e6bb863`..`3d4a045` | Codex `gpt-6.1-sol` high, Antigravity `gemini-4-neon` high (author Claude) | both `complete`, verdict fix. X1 (med): the wait was a mutable export, changeable outside tests. A guarded setter was tried, see r2. A1 (low): a second "never opens token files" in the README. `fixed`, also in `lib/sandbox.mjs`. A2 (low): the adapter comment left out some opened files. `fixed` |
+| r2 | `e6bb863`..`72e9c71` | same hosts and models | both `complete`, 0 new findings. Antigravity pass. Codex fix: X1 not verified, the new setter was guarded only by an environment variable. `fixed`: setter removed, the tests move the clock instead |
