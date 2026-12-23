@@ -245,7 +245,7 @@ No Seatbelt (not macOS, or no `/usr/bin/sandbox-exec`): the run is always `incom
 policy loader rejects `os_sandbox: "audit_only"`).
 
 The codex process itself is not confined (it reads its own auth file and writes its state in the
-Codex home); the runner never opens token files.
+Codex home); the runner never opens that auth file.
 
 **Codex transcript audit.** Incomplete reasons come only from what the OS sandbox does not govern:
 the header (model, effort, `sandbox: read-only`, `approval: never`, workdir = snapshot), a

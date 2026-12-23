@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPolicy, defaultPolicyPath } from "../lib/policy.mjs";
 import { runReview } from "../lib/run.mjs";
-import { buildEnv, exitReason, findRuntime, installationRoots, isAgy, launchArgs, planTurns, preflightReserve, stopGroup, timings, totalBudget, turnRule, privateProfile, usesFileSignIn } from "../adapters/antigravity.mjs";
+import { GENERATION_WAIT_MS, buildEnv, exitReason, findRuntime, installationRoots, isAgy, launchArgs, planTurns, preflightReserve, setGenerationWaitForTest, stopGroup, totalBudget, turnRule, privateProfile, usesFileSignIn } from "../adapters/antigravity.mjs";
 import { buildPrompt } from "../lib/inputs.mjs";
 import { countGenerations, decodeGeneration, normalizeModelName, protoFields } from "../lib/agy-session-db.mjs";
 import { plan, planForInstallation } from "../lib/plan.mjs";
@@ -407,9 +407,8 @@ const goCli = (fake = {}, over = {}, extra = {}) => go(fake, { runtime: { ...pol
 const goCli2 = (fake = {}, over = {}) => goCli(fake, { groups: [["correctness"], ["tests"]], ...over });
 // For runs whose generation row never comes: the outcome is the same after 0.3 s as after the shipped 10 s.
 const briefWait = async (run) => {
-  const shipped = timings.generationWaitMs;
-  timings.generationWaitMs = 300;
-  try { return await run(); } finally { timings.generationWaitMs = shipped; }
+  setGenerationWaitForTest(300);
+  try { return await run(); } finally { setGenerationWaitForTest(); }
 };
 
 ctest("cli layout: findRuntime reads .install-complete.json, picks the highest valid version, skips bad records", () => {
@@ -614,11 +613,20 @@ ctest("cli layout: a turn without a generation record, a different model or leve
 });
 
 ctest("cli layout: a generation row flushed after the reply is waited for, up to the shipped 10 s", async () => {
-  assert.equal(timings.generationWaitMs, 10_000);
+  assert.equal(GENERATION_WAIT_MS, 10_000);
   const ev = await goCli({ flushMs: 1000 });
   assert.equal(ev.status, "complete", ev.incompleteReasons.join());
   assert.deepEqual(ev.attempts.map((a) => a.generationModels), [["gemini-4-neon/gemini-4-neon-high"]]);
   withheld(await briefWait(() => goCli({ flushMs: 5000 })), /model_unconfirmed:group:correctness\+tests/);
+});
+
+test("the generation wait cannot be changed outside node --test (X1)", () => {
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  assert.ok(NODE_TEST_CONTEXT);
+  const mod = new URL("../adapters/antigravity.mjs", import.meta.url).href;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(mod)}); m.setGenerationWaitForTest(0);`], { env, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /works only under node --test/);
 });
 
 ctest("cli layout: a late generation of one turn never confirms a later turn without its own (X27/A76)", async () => {

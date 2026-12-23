@@ -11,8 +11,8 @@ Two follow-ups from [agy-file-sign-in](agy-file-sign-in.md) and its oti-root pin
 ## Change
 
 - README and the comment in `adapters/antigravity.mjs` say what is copied and that no token file is parsed or logged.
-- The wait for a missing generation row is `timings.generationWaitMs` (still 10 s). No policy key or environment
-  variable sets it. The two tests shorten it to 0.3 s, only for the six runs whose row never comes.
+- The wait for a missing generation row stays 10 s (`GENERATION_WAIT_MS`). `setGenerationWaitForTest` shortens it and
+  throws outside `node --test`. The two tests use 0.3 s, only for the six runs whose row never comes.
 - New test: a row flushed 1 s after the reply is accepted with the shipped 10 s, and the wait really ends when it is
   shortened. Before this no test covered the wait itself.
 
@@ -22,14 +22,17 @@ Two follow-ups from [agy-file-sign-in](agy-file-sign-in.md) and its oti-root pin
 
 ## Verification
 
-Local on a busy machine (load 15-24, Node 22.23.5):
+Local on a busy machine (load 14-24, Node 22.23.5):
 
-- `antigravity.test.mjs`: 53 pass. The two tests went from 42.0 s and 22.5 s to 4.7 s and 5.2 s.
-- The other seven test files: 132 tests, 129 pass, 2 skipped, 1 fail (`a setsid'd descendant holding the pipes cannot
-  hang the runner`, `proc.test.mjs`). That test and `lib/` are unchanged; it kills a child after 200 ms, too early under
-  this load. `proc.test.mjs` then passed 8 of 8 runs.
-- The new test fails when the wait is removed, when it is fixed at 10 s again, and when no row is waited for.
+- `antigravity.test.mjs`: 54 pass. The two tests went from 42.0 s and 22.5 s to 4.7 s and 4.3 s.
+- The other seven test files: 130 pass, 0 fail, 2 skipped. An earlier run under the same load had one failure in
+  `proc.test.mjs` (`a setsid'd descendant holding the pipes cannot hang the runner`). That test and the code it
+  covers are unchanged; it kills a child after 200 ms, too early under this load. It then passed 8 of 8 runs.
+- The new tests fail when the wait is removed, when it is fixed at 10 s again, and when the `node --test` guard is removed.
+- Hosted `modules` job at `3d4a045`: passed in 3:43 (4:52 at `e6bb863`).
 
 ## Review Cycles
 
-Recorded after review.
+| Cycle | Range | Reviewers | Result |
+| --- | --- | --- | --- |
+| r1 | `e6bb863`..`3d4a045` | Codex `gpt-6.1-sol` high, Antigravity `gemini-4-neon` high (author Claude) | both `complete`, verdict fix. X1 (med): the wait was a mutable export, changeable outside tests. `fixed`: setter that throws outside `node --test`. A1 (low): a second "never opens token files" in the README. `fixed`, also in `lib/sandbox.mjs`. A2 (low): the adapter comment left out some opened files. `fixed` |

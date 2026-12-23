@@ -18,7 +18,7 @@
 // that cannot be created fails the self-test), fail to list the Codex
 // home, fail to write the snapshot, and succeed reading a snapshot file. There is no audit-only fallback.
 //
-// The codex process itself is not confined (it must read its own auth file); the runner never opens token files.
+// The codex process itself is not confined (it must read its own auth file); the runner never opens that file.
 import { spawnSync } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
