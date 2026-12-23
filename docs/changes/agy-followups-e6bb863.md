@@ -29,7 +29,7 @@ Local on a busy machine (load 14-24, Node 22.23.5):
   `proc.test.mjs` (`a setsid'd descendant holding the pipes cannot hang the runner`). That test and the code it
   covers are unchanged; it kills a child after 200 ms, too early under this load. It then passed 8 of 8 runs.
 - The tests fail when the wait is removed, halved or doubled.
-- Hosted `modules` job at `3d4a045`: passed in 3:43 (4:52 at `e6bb863`).
+- Hosted `modules` job: passed at `3d4a045` in 3:43 and at `72e9c71` in 4:01 (4:52 at `e6bb863`).
 
 ## Review Cycles
 
@@ -37,3 +37,6 @@ Local on a busy machine (load 14-24, Node 22.23.5):
 | --- | --- | --- | --- |
 | r1 | `e6bb863`..`3d4a045` | Codex `gpt-6.1-sol` high, Antigravity `gemini-4-neon` high (author Claude) | both `complete`, verdict fix. X1 (med): the wait was a mutable export, changeable outside tests. A guarded setter was tried, see r2. A1 (low): a second "never opens token files" in the README. `fixed`, also in `lib/sandbox.mjs`. A2 (low): the adapter comment left out some opened files. `fixed` |
 | r2 | `e6bb863`..`72e9c71` | same hosts and models | both `complete`, 0 new findings. Antigravity pass. Codex fix: X1 not verified, the new setter was guarded only by an environment variable. `fixed`: setter removed, the tests move the clock instead |
+| r3 | `e6bb863`..`e0a1879` | same hosts and models | both `complete`, pass, 0 findings; X1, A1, A2 verified by both |
+
+Neither reviewer ran the test suite. The commit after r3 only updates this record.
