@@ -12,7 +12,7 @@
   "modules": {
     "workflow-state": {
       "decision": "promote",
-      "scope": "v3 schema, validation, secret field/value rejection, atomic same-directory writes, focused CLI"
+      "scope": "v3 schema, strict validation, non-destructive compact v2->v3 migration, secret field/value rejection, atomic same-directory writes, focused CLI"
     },
     "host-adapters": {
       "decision": "promote",

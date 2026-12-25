@@ -112,6 +112,13 @@ Known collision points:
 - in-progress worktrees whose gitignored `.context/workflow-state.json` must be
   updated separately
 
+### Adopting the optional workflow state CLI
+
+Bootstrap and `scripts/worktree-add.sh` write compact v2 state. To keep your
+current task when adopting the optional v3 CLI, follow the [migration
+guide](../modules/workflow-state/README.md). Preview with `migrate --dry-run`
+and back up your state before applying. Running `init` replaces the file.
+
 ## Fallback path: manual steps
 
 Use this when the script is unavailable (different machine, partial copy, or
