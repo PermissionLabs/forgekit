@@ -54,8 +54,9 @@ Skip ahead to **Post-bootstrap checklist**.
 ## Preview and exit codes
 
 Both scripts accept one existing directory and each of `--dry-run` and
-`--force` at most once, in either order. Use `./` before directory names
-starting with `--`. Bootstrap accepts an empty directory. Update requires
+`--force` at most once, in either order. Prefix names starting with `--`
+with `./` and pass a directory named `-h` as `./-h`.
+Bootstrap accepts an empty directory. Update requires
 a Git working tree. Neither command creates the target directory.
 
 With `--dry-run`, the scripts check the same paths and show proposed

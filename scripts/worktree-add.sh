@@ -76,7 +76,8 @@ refresh_root_before_branch() {
   case "$BASE_REF" in
     origin/*) [ "${BASE_REF#origin/}" = "$DEFAULT_BRANCH" ] || fetch_refs="$fetch_refs ${BASE_REF#origin/}" ;;
   esac
-  # shellcheck disable=SC2086 -- fetch_refs is a space-separated list.
+  # fetch_refs is a space-separated list.
+  # shellcheck disable=SC2086
   if ! git -C "$REPO_ROOT" fetch origin $fetch_refs --quiet 2>/dev/null; then
     warn_root "Could not fetch origin. Branching from the local ref for $BASE_REF."
     return 0

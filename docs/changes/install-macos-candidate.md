@@ -25,9 +25,12 @@ the script had time to record it.
   stand-in and the native local sandbox. No model calls.
 - Isolated `bash scripts/test-modules.sh` passed all 15 groups with Bash 3.2,
   Bun 1.4.5 and Node 26.15.0. Sync covered 124 cases and installation passed
-  9 tests. Cross-review passed 185 of 186 with zero failures. Only the
+  10 tests. Cross-review passed 185 of 186 with zero failures. Only the
   Linux kernel boot-time test skipped. The macOS CI commands passed 42
   tests under each HOME with zero skips in both runs.
+- Bun 1.3.14 and Node 22.23.5 also passed all 15 groups, including all
+  10 installer tests. Cross-review passed 184 tests and skipped the Linux
+  boot-time test and the optional native Codex check in the isolated PATH.
 - Installer fixtures cover DRIFT with no writes, missing PHASE_REFS plus a
   stale review file, preview, forced repair, symlink refusal, failed first
   and second renames, helper permissions, task state and retries.
@@ -44,6 +47,8 @@ the script had time to record it.
 | 2 | Security | Missing-directory errors cannot prove isolation. Supply private fixtures and test that ENOENT still fails closed. | fixed |
 | 3 | CLI contract | A truncated path list could look complete. Include its count in the versioned header. The flag is additive. | fixed |
 | 4 | CI | Resolve the physical HOME parent explicitly. Keep action pins, read-only permissions and disabled credential persistence. | fixed |
+| 5 | Independent review | Suppress incomplete results on signals and pass the test PATH explicitly when simulating failed renames. | fixed |
+| 6 | Independent recheck | No blocking findings. Separate the ShellCheck directive from its comment, document `./-h` and correct the installer count. | fixed |
 
 ## Human QA and branch evidence
 
