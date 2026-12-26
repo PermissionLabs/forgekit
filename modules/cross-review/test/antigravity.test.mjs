@@ -475,9 +475,20 @@ ctest("cli: a review works on a private copy, so T3's token file and profile nev
     assert.deepEqual(listing(), before);
     assert.equal(fs.existsSync(ev.isolation.geminiHome), false);
   } finally { fs.rmSync(token, { force: true }); }
-  const linked = await goCli();
-  assert.equal(linked.isolation.signInStorage, "OS keyring");
-  assert.equal(linked.isolation.antigravityAcpLink, profileAcp);
+});
+
+ctest("cli: a keyring review cannot delete a new T3 sign-in during authentication", async () => {
+  const token = path.join(profileAcp, "antigravity-oauth-token");
+  const before = fs.readdirSync(profileAcp, { recursive: true }).sort();
+  try {
+    const ev = await goCli({ arrivingSignIn: token });
+    assert.equal(ev.status, "complete", ev.incompleteReasons.join());
+    assert.equal(fs.readFileSync(token, "utf8"), "new-t3-sign-in");
+    assert.equal(ev.isolation.signInStorage, "OS keyring");
+    assert.equal(ev.isolation.antigravityAcpLink, null);
+    assert.equal(fs.existsSync(ev.isolation.geminiHome), false);
+  } finally { fs.rmSync(token, { force: true }); }
+  assert.deepEqual(fs.readdirSync(profileAcp, { recursive: true }).sort(), before);
 });
 
 test("privateProfile copies only sign-in files with 0600 and removes the folder on dispose", () => {
@@ -667,12 +678,13 @@ ctest("a native retry gets the whole turn budget while a legacy correction honor
   withheld(await go({ invalid: [0] }, par({ retry_timeout_sec: 1 })), /total_timeout_before_retry/);
 });
 
-ctest("cli layout: session files are kept when the database has no session id (X26/A77)", async () => {
+ctest("cli layout: selective cleanup is skipped when the database has no session id (X26/A77)", async () => {
   const ev = await goCli({ noTrajSid: true });
   withheld(ev, /model_unconfirmed/);
   assert.equal(ev.extra.sessionCleanup.skipped, "session database has no session id");
   assert.deepEqual(ev.extra.sessionCleanup.removed, []);
-  for (const item of ev.extra.sessionCleanups) fs.rmSync(path.join(profileAcp, "conversations", item.sessionId + ".db"));
+  assert.equal(fs.existsSync(ev.isolation.geminiHome), false);
+  for (const item of ev.extra.sessionCleanups) assert.equal(fs.existsSync(path.join(profileAcp, "conversations", item.sessionId + ".db")), false);
 });
 
 ctest("cli layout: non-read tools, reads outside the snapshot, log-file errors, auth and session mode are fatal", async () => {
@@ -685,13 +697,13 @@ ctest("cli layout: non-read tools, reads outside the snapshot, log-file errors, 
   assert.equal(b.extra.authRequired, true);
 });
 
-ctest("cli layout: session files are kept when the database workspace is not this run's snapshot", async () => {
+ctest("cli layout: selective cleanup is skipped when the database workspace is not this run's snapshot", async () => {
   const ev = await goCli({ workspace: "/somewhere/else" });
   withheld(ev, /model_unconfirmed/);
   assert.equal(ev.extra.sessionCleanup.skipped, "session database workspace differs from runner cwd");
   assert.deepEqual(ev.extra.sessionCleanup.removed, []);
-  assert.ok(fs.existsSync(path.join(profileAcp, "conversations", "11111111-1111-4111-8111-111111111111.db")));
-  for (const item of ev.extra.sessionCleanups) fs.rmSync(path.join(profileAcp, "conversations", item.sessionId + ".db"));
+  assert.equal(fs.existsSync(ev.isolation.geminiHome), false);
+  for (const item of ev.extra.sessionCleanups) assert.equal(fs.existsSync(path.join(profileAcp, "conversations", item.sessionId + ".db")), false);
 });
 
 // ---------------------------------------------------------------- r8 full-PR review fixes

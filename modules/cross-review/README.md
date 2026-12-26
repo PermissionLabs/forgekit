@@ -348,12 +348,13 @@ Known gaps (also written into each run's `hostLimits`):
   runtime versions. The ≤1.4 proxy's 300 s per-call time-to-first-byte limit is why reviews on that
   runtime run in dimension-group turns; 1.5 has no such wall and runs one turn.
 - Antigravity 1.5 ignores the `enabledTools` allowlist: the tool restriction is the audit (after the
-  fact) plus rejected permissions for edits and commands. When T3 keeps its Google sign-in
-  in a token file, 1.5 runs in a private profile with copies of the sign-in files (0600, removed at the
-  end of the run and, after killing the runtime, on `SIGINT`/`SIGTERM`/`SIGHUP`; a `SIGKILL` of the
-  runner can leave them in the temp folder). A
-  review therefore cannot change T3's sign-in: agy before 1.5.25 deleted T3's token file and signed it
-  out. Without a token file (older T3) 1.5 links the profile and uses the OS keyring entry T3 uses.
+  fact) plus rejected permissions for edits and commands. Each CLI review (1.5+) uses a private
+  profile, including when it uses the OS keyring. A keyring refresh therefore cannot remove a
+  new T3 login file created during the review. If the profile contains Google sign-in files,
+  the runner copies them with mode 0600 and forces file storage for the child. It removes the
+  private folder on normal exit and after stopping the runtime on SIGINT, SIGTERM or SIGHUP.
+  SIGKILL can leave a copy in the user's temporary directory. The legacy 1.4 runtime still links
+  the T3 profile.
 
 ## Tests
 

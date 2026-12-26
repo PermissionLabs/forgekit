@@ -75,6 +75,8 @@ process.stdin.setEncoding("utf8").on("data", (c) => {
     else if (m.method === "authenticate") {
       // 1.5: a keyring refresh deletes the profile's token file (before 1.5.25); a file refresh rewrites it, here torn.
       const token = path.join(process.env.GEMINI_HOME, "antigravity-acp", "antigravity-oauth-token");
+      // Simulate T3 signing in after the review has chosen its storage backend.
+      if (CLI && cfg.arrivingSignIn) fs.writeFileSync(cfg.arrivingSignIn, "new-t3-sign-in", { flag: "wx" });
       if (CLI && process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE !== "1") fs.rmSync(token, { force: true });
       else if (CLI) {
         if (fs.readFileSync(token, "utf8") !== "t3-sign-in") process.exit(4);

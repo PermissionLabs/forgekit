@@ -7,7 +7,7 @@
 //  - "par" (runtime <= 1.4): versions/<version>/agy_acp_server.par with the Python proxy.
 // Ported from the proven view_file runner (ag-review-vf.ts, cycles r5-r8). Rules it enforces:
 //  - Isolated GEMINI_HOME holding only `antigravity-acp` (no config/, so no global MCP config is merged): a private
-//    folder with copies of T3's sign-in files when T3 signs in through a file, otherwise a symlink to the T3 profile.
+//    folder for every CLI review, a symlink to the T3 profile only for the legacy par runtime.
 //    Token files are copied as bytes, never parsed or logged. mcpServers: [].
 //  - Client capabilities fs/terminal false; every session/request_permission -> reject_once (never allow_*, never
 //    reject_always); any other client request -> -32601 and the run is incomplete. The cli session must start in
@@ -586,13 +586,14 @@ export async function run(ctx) {
   const main = async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), "cross-review-gemini-home-"));
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cross-review-agy-tmp-"));
-    const fileSignIn = cli && usesFileSignIn(acpDir);
-    if (fileSignIn) {
+    // A keyring review can overlap a new T3 sign-in. Never expose the live folder to the CLI.
+    if (cli) {
       const dest = path.join(home, "antigravity-acp");
       // The child is not reaped before exitInfo is set, so its pid still names our process group.
       dropPrivateProfile = privateProfile(acpDir, dest, () => { if (child?.pid && !exitInfo) process.kill(-child.pid, "SIGKILL"); });
       workDir = dest;
     } else fs.symlinkSync(acpDir, path.join(home, "antigravity-acp"));
+    const fileSignIn = cli && usesFileSignIn(workDir);
     let shimDir = null;
     if (cli) {
       logFile = path.join(tmpDir, "agy-server.log");
@@ -605,7 +606,7 @@ export async function run(ctx) {
     // Same guard the other adapters run before spawning (run.mjs re-checks the reported argv afterwards).
     const bypass = bypassFlags(args);
     if (bypass.length) { reasons.push(`bypass_flags_in_argv:${bypass.join(",")} (refused before spawn)`); return; }
-    out.isolation = { geminiHome: home, antigravityAcpLink: fileSignIn ? null : acpDir, cwd, clientCapabilities: CLIENT_CAPABILITIES, sessionMeta: { antigravity: { enabledTools: ENABLED_TOOLS } }, enabledToolsEnforcedBy: cli ? "audit only (1.5 ignores enabledTools)" : "runtime + audit", permissionPolicy: "reject_once", runtime: version, layout, browserShim: shimDir, ...(cli ? { signInStorage: fileSignIn ? "private copy of the profile token file" : "OS keyring" } : {}) };
+    out.isolation = { geminiHome: home, antigravityAcpLink: cli ? null : acpDir, cwd, clientCapabilities: CLIENT_CAPABILITIES, sessionMeta: { antigravity: { enabledTools: ENABLED_TOOLS } }, enabledToolsEnforcedBy: cli ? "audit only (1.5 ignores enabledTools)" : "runtime + audit", permissionPolicy: "reject_once", runtime: version, layout, browserShim: shimDir, ...(cli ? { signInStorage: fileSignIn ? "private copy of the profile token file" : "OS keyring" } : {}) };
     psBefore = psList().filter((p) => isAgy(p.cmd, serverBin)).map((p) => p.pid);
     const env = buildEnv(process.env, { geminiHome: home, tmpDir, harness: path.join(runtimeDir, "localharness_external"), layout, shimDir, fileSignIn, passthrough: pin.envPassthrough ?? pin.config.env_passthrough ?? [] });
     spawnedOwnershipMs = ownershipTimeMs();
