@@ -6,14 +6,16 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/bootstrap.sh <target-repo-path> [--force]
+usage: scripts/bootstrap.sh <target-repo-path> [--force] [--dry-run]
+
+--dry-run previews the preflight and file actions without writing.
 
 Copies AGENTS.md, CLAUDE.md, docs/, and seeds .context/workflow-state.json
 into <target-repo-path>. Copies scripts/worktree-add.sh. Adds .context/ to the
 target's .gitignore.
 
 Refuses to overwrite existing harness files unless --force is passed.
-docs/PROJECT_CONTEXT.md is never overwritten (project-local content).
+Existing docs/PROJECT_CONTEXT.md and .context/workflow-state.json are preserved.
 
 Every path it would write is checked first. If any is a symlink, sits under
 a symlinked directory inside the target, is not a regular file, or resolves
@@ -22,26 +24,24 @@ with --force. This holds for symlinks that resolve inside the target too.
 EOF
 }
 
-if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+forgekit_root="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=lib/install.sh
+. "$forgekit_root/scripts/lib/install.sh"
+if [ "$#" = 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
+  usage
+  exit 0
+fi
+if ! parse_install_args "$@"; then
   usage >&2
   exit 2
 fi
-
-target="$1"
-force="${2:-}"
-
-if [ "$force" != "" ] && [ "$force" != "--force" ]; then
-  echo "error: unknown second argument: $force" >&2
-  usage >&2
-  exit 2
-fi
+preview "DRY RUN: proposed actions only. Conflicts block all writes."
 
 if [ ! -d "$target" ]; then
   echo "error: target is not a directory: $target" >&2
   exit 1
 fi
 
-forgekit_root="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 templates="$forgekit_root/templates"
 
 if [ ! -d "$templates" ]; then
@@ -93,6 +93,7 @@ if [ "$unsafe" -ne 0 ]; then
 fi
 
 # Conflict check.
+check_readable .gitignore || exit 1
 conflicts=()
 check_paths=(
   "AGENTS.md"
@@ -118,51 +119,45 @@ done
 
 if [ "${#conflicts[@]}" -gt 0 ] && [ "$force" != "--force" ]; then
   echo "error: target already contains forgekit files. Re-run with --force to overwrite." >&2
-  echo "conflicting paths:" >&2
   for c in "${conflicts[@]}"; do
-    echo "  - $c" >&2
+    echo "CONFLICT: $c (already exists)" >&2
   done
   exit 3
 fi
 
 copy_file() {
-  safe_copy_file "$1" "$2"
+  local src="$1" rel="$2" dst="$target/$2"
+  if [ "$rel" = docs/PROJECT_CONTEXT.md ] && [ -e "$dst" ]; then
+    preview "KEEP: $rel (project-local file)"
+    return 0
+  elif [ ! -e "$dst" ]; then
+    preview "ADD: $rel"
+  elif cmp -s "$src" "$dst"; then
+    preview "KEEP: $rel (identical)"
+    return 0
+  else
+    preview "CHANGE: $rel (replace with template)"
+  fi
+  if [ "$dry_run" = 0 ]; then
+    safe_copy_file "$src" "$dst"
+  fi
 }
 
-# Top-level entry points (Codex, Antigravity, and OpenCode read AGENTS.md; Claude reads CLAUDE.md).
-copy_file "$templates/AGENTS.md" "$target/AGENTS.md"
-copy_file "$templates/CLAUDE.md" "$target/CLAUDE.md"
-
-# Optional helper scripts.
-copy_file "$forgekit_root/scripts/worktree-add.sh" "$target/scripts/worktree-add.sh"
-chmod +x "$target/scripts/worktree-add.sh"
-
-# Shared docs. Walk templates/docs and copy each file, but never overwrite
-# PROJECT_CONTEXT.md if it already exists in the target.
+copy_file "$templates/AGENTS.md" AGENTS.md
+copy_file "$templates/CLAUDE.md" CLAUDE.md
+copy_file "$forgekit_root/scripts/worktree-add.sh" scripts/worktree-add.sh
+install_helper_mode
 while IFS= read -r src; do
-  rel="${src#"$templates"/}"
-  dst="$target/$rel"
-  if [ "$rel" = "docs/PROJECT_CONTEXT.md" ] && [ -e "$dst" ]; then
-    echo "skip: $rel (existing project content preserved)"
-    continue
+  copy_file "$src" "${src#"$templates"/}"
+done < <(find "$templates/docs" -type f | sort)
+
+install_state bootstrap
+install_gitignore
+if [ "$dry_run" = 1 ]; then
+  if ! "$forgekit_root/scripts/check-harness-sync.sh" "$target" --after-bootstrap; then
+    echo "warn: harness sync would report drift after bootstrap" >&2
   fi
-  copy_file "$src" "$dst"
-done < <(find "$templates/docs" -type f)
-
-# Seed compact workflow-state.
-copy_file "$templates/.context/workflow-state.compact.example.json" "$target/.context/workflow-state.json"
-
-# Idempotently add .context/ to .gitignore.
-gitignore="$target/.gitignore"
-if [ ! -e "$gitignore" ] || ! grep -qxF ".context/" "$gitignore"; then
-  # Through a sibling temp file, never an in-place append: an existing
-  # read-only (0444) .gitignore is replaced keeping its mode. A .gitignore
-  # link was refused by check_managed_destinations before any write, so one
-  # here appeared since (a race with another process): append_line_via_tmp
-  # re-checks it with write_target_problem and refuses one that resolves
-  # outside the repository; an in-repo link becomes a regular copy with the
-  # line added, never written through (chmod-race tests, case 28).
-  append_line_via_tmp "$gitignore" ".context/" "$target" || exit 1
+  exit 0
 fi
 
 # Parity check before declaring success — AGENTS.md and CLAUDE.md must

@@ -36,15 +36,52 @@ Before doing anything, confirm:
 If a local checkout of forgekit is available, run:
 
 ```bash
+"$FORGEKIT_ROOT"/scripts/bootstrap.sh "$TARGET" --dry-run
 "$FORGEKIT_ROOT"/scripts/bootstrap.sh "$TARGET"
 ```
 
 This copies entry points + `docs/`, copies `scripts/worktree-add.sh`, seeds
 `.context/workflow-state.json`, and adds `.context/` to the target's
 `.gitignore`. It refuses to overwrite without `--force`.
-`docs/PROJECT_CONTEXT.md` is never overwritten.
+Even with `--force`, bootstrap preserves existing `docs/PROJECT_CONTEXT.md`
+and `.context/workflow-state.json` byte for byte, including edited v2 or v3
+tasks. It only seeds compact v2 if the state file is absent. A forced
+bootstrap replaces other template files in full, including local titles and
+files with override markers.
 
 Skip ahead to **Post-bootstrap checklist**.
+
+## Preview and exit codes
+
+Both scripts accept one existing directory and each of `--dry-run` and
+`--force` at most once, in either order. Use `./` before directory names
+starting with `--`. Bootstrap accepts an empty directory. Update requires
+a Git working tree. Neither command creates the target directory.
+
+With `--dry-run`, the scripts check the same paths and show proposed
+`ADD`, `CHANGE`, `KEEP` and executable-bit (`MODE`) actions without
+creating or replacing files or changing permissions. `CONFLICT`, `DRIFT`
+or an unsafe path stops preflight before any copy. Include `--force` in the
+preview to see what it would replace. Remove only `--dry-run` to apply that choice.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Clean preflight and preview, or successful installation. Bootstrap treats final sync drift as a warning. |
+| 1 | Invalid or unsafe target, missing templates, update drift or failed update sync check. |
+| 2 | Invalid arguments, including repeated or unknown options. |
+| 3 | Bootstrap found existing harness paths without `--force`, even if identical. |
+| 4 | Bootstrap could not find both entrypoints after writing (apply only). |
+
+A blocked update may list planned actions for other files. No actions are
+applied during preview. Keep the exact spelling `GEMINI.md -> AGENTS.md`
+for portability. A differently cased dangling link can trigger a preview
+warning even if a case-insensitive volume later resolves it. Both scripts
+leave an already executable helper's permissions intact.
+
+The preview also checks for stale files and host loading errors that would
+remain after copying. On a real update, these final sync errors can surface
+**after** files have changed. A preview cannot predict write failures or
+concurrent edits. Pause other writers and review the target diff afterward.
 
 ## Existing repo update path
 
@@ -55,6 +92,7 @@ conservative and will stop on existing harness files.
 From a local ForgeKit checkout, run:
 
 ```bash
+"$FORGEKIT_ROOT"/scripts/update-harness.sh "$TARGET" --dry-run
 "$FORGEKIT_ROOT"/scripts/update-harness.sh "$TARGET"
 ```
 
@@ -64,6 +102,7 @@ one:
 
 - Re-run with `--force` when the target should match ForgeKit templates:
   ```bash
+  "$FORGEKIT_ROOT"/scripts/update-harness.sh "$TARGET" --dry-run --force
   "$FORGEKIT_ROOT"/scripts/update-harness.sh "$TARGET" --force
   ```
 - Add a `forgekit-override` marker when the target intentionally diverges.
@@ -74,8 +113,11 @@ The update helper:
 
 - preserves `docs/PROJECT_CONTEXT.md`
 - preserves existing `.context/workflow-state.json` task details
-- adds `resume_protocol.phase_refs_source` to existing workflow state when
-  `jq` is available
+- seeds compact v2 only when state is absent. With `jq` it fills missing
+  resume events, read policy and `phase_refs_source` in existing state,
+  leaving a complete protocol byte-identical. Unparseable state or missing
+  `jq` produces a warning and leaves the file unchanged
+- honors `forgekit-override` markers and preserves existing entrypoint titles
 - copies new harness files such as `docs/PHASE_REFS.json`
 - runs `scripts/check-harness-sync.sh "$TARGET"` at the end
 
@@ -114,8 +156,8 @@ Known collision points:
 
 ### Adopting the optional workflow state CLI
 
-Bootstrap and `scripts/worktree-add.sh` write compact v2 state. To keep your
-current task when adopting the optional v3 CLI, follow the [migration
+Bootstrap and `scripts/worktree-add.sh` seed new tasks with compact v2 state.
+To keep your current task when adopting the optional v3 CLI, follow the [migration
 guide](../modules/workflow-state/README.md). Preview with `migrate --dry-run`
 and back up your state before applying. Running `init` replaces the file.
 
@@ -142,7 +184,7 @@ Copy these files from forgekit into the target, preserving paths:
 | `templates/docs/changes/*`                                   | `docs/changes/*`                      |
 | `templates/docs/decisions/*`                                 | `docs/decisions/*`                    |
 | `templates/docs/audits/*`                                    | `docs/audits/*`                       |
-| `templates/.context/workflow-state.compact.example.json`     | `.context/workflow-state.json`        |
+| `templates/.context/workflow-state.compact.example.json`     | `.context/workflow-state.json` (skip if exists) |
 
 Then add `.context/` to the target's `.gitignore` if it isn't already there:
 
@@ -161,8 +203,8 @@ Before handing back to the user, verify:
   `docs/PROJECT_CONTEXT.md` exist.
 - `.context/workflow-state.json` exists.
 - `.context/` appears in `.gitignore`.
-- `docs/PROJECT_CONTEXT.md` still has TBD placeholders the user must fill in
-  (stack, commands, important paths, local rules, documentation map).
+- Existing project context and task state are intact. Fill in TBD placeholders
+  only for a newly seeded project context.
 - The harness sync check passes:
   ```bash
   "$FORGEKIT_ROOT"/scripts/check-harness-sync.sh "$TARGET"

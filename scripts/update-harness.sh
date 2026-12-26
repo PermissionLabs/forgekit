@@ -6,7 +6,9 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/update-harness.sh <target-repo-path> [--force]
+usage: scripts/update-harness.sh <target-repo-path> [--force] [--dry-run]
+
+--dry-run previews the preflight and file actions without writing.
 
 Updates ForgeKit-owned files in <target-repo-path> from this checkout's
 templates/. Refuses to change files when drift is present unless --force is
@@ -14,8 +16,10 @@ passed.
 
 Always preserves:
   - docs/PROJECT_CONTEXT.md
-  - existing .context/workflow-state.json task state, while adding
-    resume_protocol.phase_refs_source when jq is available
+  - existing .context/workflow-state.json task state, filling missing
+    resume events, read policy and phase reference source with jq
+
+Seeds compact v2 only when no state file exists.
 
 Files carrying a forgekit-override marker are skipped.
 
@@ -27,26 +31,24 @@ repository too.
 EOF
 }
 
-if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+forgekit_root="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
+# shellcheck source=lib/install.sh
+. "$forgekit_root/scripts/lib/install.sh"
+if [ "$#" = 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
+  usage
+  exit 0
+fi
+if ! parse_install_args "$@"; then
   usage >&2
   exit 2
 fi
-
-target="$1"
-force="${2:-}"
-
-if [ "$force" != "" ] && [ "$force" != "--force" ]; then
-  echo "error: unknown second argument: $force" >&2
-  usage >&2
-  exit 2
-fi
+preview "DRY RUN: proposed actions only. Conflicts block all writes."
 
 if [ ! -d "$target" ]; then
   echo "error: target is not a directory: $target" >&2
   exit 1
 fi
 
-forgekit_root="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 templates="$forgekit_root/templates"
 
 if [ ! -d "$templates" ]; then
@@ -64,7 +66,7 @@ resolve_target_root "$target" || exit 1
 trap forgekit_tmp_cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
-if ! git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if [ "$(git -C "$target" rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
   echo "error: target is not a git repository: $target" >&2
   exit 1
 fi
@@ -86,10 +88,6 @@ guard_write_target() {
   return 1
 }
 
-copy_file() {
-  safe_copy_file "$1" "$2"
-}
-
 same_entrypoint_body() {
   diff <(tail -n +2 "$1") <(tail -n +2 "$2") >/dev/null
 }
@@ -97,7 +95,7 @@ same_entrypoint_body() {
 copy_entrypoint_preserving_title() {
   local src="$1" dst="$2"
   mkdir -p "$(dirname "$dst")"
-  if [ ! -e "$dst" ]; then
+  if [ ! -s "$dst" ]; then
     safe_copy_file "$src" "$dst"
     return
   fi
@@ -106,83 +104,65 @@ copy_entrypoint_preserving_title() {
   # a grouped `{ head; tail; } > tmp || return 1` let a failed head (an
   # unreadable file) commit a body without its title line.
   head -n 1 "$dst" > "$FORGEKIT_TMP" || return 1
+  # A one-line title may lack a final newline. Keep the template body
+  # separate so the sync check sees the same lines as the preview.
+  if [ -n "$(tail -c 1 "$FORGEKIT_TMP")" ]; then
+    printf '\n' >> "$FORGEKIT_TMP" || return 1
+  fi
   tail -n +2 "$src" >> "$FORGEKIT_TMP" || return 1
   # Replaces an in-repo symlink itself, never the file it points to.
   commit_sibling_tmp "$dst"
 }
 
-would_update_file() {
-  local src="$1"
-  local rel="$2"
-  local mode="${3:-exact}"
-  local dst="$target/$rel"
-
-  if [ "$rel" = "docs/PROJECT_CONTEXT.md" ] && [ -e "$dst" ]; then
-    return 0
+# Share file decisions between the preflight and apply passes.
+# During preflight only --dry-run prints the planned actions.
+update_file() {
+  local src="$1" rel="$2" mode="${3:-exact}" dst="$target/$2"
+  local action=ADD reason=""
+  if [ "$pass" = check ]; then
+    guard_write_target "$rel" || return 1
+    if [ "$rel" != docs/PROJECT_CONTEXT.md ]; then
+      check_readable "$rel" || return 1
+    fi
   fi
 
-  # Before has_override/cmp so an outside file is never read.
-  guard_write_target "$rel" || return 1
-
   if [ -e "$dst" ]; then
-    if has_override "$dst"; then
-      return 0
+    if [ "$rel" = docs/PROJECT_CONTEXT.md ]; then
+      reason="project-local file preserved"
+    elif has_override "$dst"; then
+      reason="forgekit-override marker"
+    elif [ "$mode" = entrypoint ] && same_entrypoint_body "$src" "$dst"; then
+      reason="title-line diff allowed"
+    elif [ "$mode" = exact ] && cmp -s "$src" "$dst"; then
+      reason=identical
     fi
-    if [ "$mode" = "entrypoint" ] && same_entrypoint_body "$src" "$dst"; then
-      return 0
-    fi
-    if [ "$mode" = "exact" ] && cmp -s "$src" "$dst"; then
+    if [ -n "$reason" ]; then
+      preview "KEEP: $rel ($reason)"
+      if [ "$pass" = apply ]; then
+        case "$reason" in
+          identical) echo "ok:   $rel" ;;
+          "title-line diff allowed") echo "ok:   $rel ($reason)" ;;
+          *) echo "skip: $rel ($reason)" ;;
+        esac
+      fi
       return 0
     fi
     if [ "$force" != "--force" ]; then
       echo "DRIFT: $rel (re-run with --force to overwrite, or add forgekit-override)" >&2
       return 1
     fi
+    action=CHANGE
+    if [ "$mode" = entrypoint ] && [ -s "$dst" ]; then reason=" (body updated, title preserved)"; fi
   fi
 
-  return 0
-}
-
-update_file() {
-  local src="$1"
-  local rel="$2"
-  local mode="${3:-exact}"
-  local dst="$target/$rel"
-  local existed=""
-
-  if [ "$rel" = "docs/PROJECT_CONTEXT.md" ] && [ -e "$dst" ]; then
-    echo "skip: $rel (project-local file preserved)"
-    return 0
-  fi
-
-  if [ -e "$dst" ]; then
-    if has_override "$dst"; then
-      echo "skip: $rel (forgekit-override marker)"
-      return 0
-    fi
-    if [ "$mode" = "entrypoint" ] && same_entrypoint_body "$src" "$dst"; then
-      echo "ok:   $rel (title-line diff allowed)"
-      return 0
-    fi
-    if [ "$mode" = "exact" ] && cmp -s "$src" "$dst"; then
-      echo "ok:   $rel"
-      return 0
-    fi
-  fi
-
-  [ -e "$dst" ] && existed=1
-
-  if [ "$mode" = "entrypoint" ]; then
+  preview "$action: $rel$reason"
+  if [ "$pass" = check ]; then return 0; fi
+  if [ "$mode" = entrypoint ]; then
     copy_entrypoint_preserving_title "$src" "$dst"
-    if [ -n "$existed" ]; then
-      echo "copy: $rel (body updated, title preserved)"
-    else
-      echo "copy: $rel"
-    fi
   else
-    copy_file "$src" "$dst"
-    echo "copy: $rel"
+    safe_copy_file "$src" "$dst"
   fi
+  echo "copy: $rel$reason"
 }
 
 # GEMINI.md is an optional alias of AGENTS.md that this script never writes.
@@ -299,22 +279,23 @@ drift=0
 # has refused any path resolving outside the target, so a refused in-repo
 # link is at most read inside the repository, never written.
 check_managed_destinations || drift=1
+pass=check
 
 for rel in AGENTS.md CLAUDE.md; do
-  would_update_file "$templates/$rel" "$rel" entrypoint || drift=1
+  update_file "$templates/$rel" "$rel" entrypoint || drift=1
 done
 would_keep_gemini_alias || drift=1
 
-would_update_file "$forgekit_root/scripts/worktree-add.sh" "scripts/worktree-add.sh" || drift=1
+update_file "$forgekit_root/scripts/worktree-add.sh" "scripts/worktree-add.sh" || drift=1
 
 while IFS= read -r src; do
   rel="${src#"$templates"/}"
-  would_update_file "$src" "$rel" || drift=1
+  update_file "$src" "$rel" || drift=1
 done < <(find "$templates/docs" -type f | sort)
 
 # Other files this script writes or appends to.
 guard_write_target ".context/workflow-state.json" || drift=1
-guard_write_target ".gitignore" || drift=1
+guard_write_target ".gitignore" && check_readable .gitignore || drift=1
 
 if [ "$drift" -ne 0 ]; then
   echo "" >&2
@@ -328,65 +309,23 @@ if [ "$drift" -ne 0 ]; then
   exit 1
 fi
 
-for rel in AGENTS.md CLAUDE.md; do
-  update_file "$templates/$rel" "$rel" entrypoint
-done
-
-update_file "$forgekit_root/scripts/worktree-add.sh" "scripts/worktree-add.sh"
-
-while IFS= read -r src; do
-  rel="${src#"$templates"/}"
-  update_file "$src" "$rel"
-done < <(find "$templates/docs" -type f | sort)
-
-chmod +x "$target/scripts/worktree-add.sh"
-
-mkdir -p "$target/.context"
-state_file="$target/.context/workflow-state.json"
-if [ ! -f "$state_file" ]; then
-  copy_file "$templates/.context/workflow-state.compact.example.json" "$state_file"
-  echo "copy: .context/workflow-state.json"
-elif command -v jq >/dev/null 2>&1; then
-  make_sibling_tmp "$state_file"
-  if jq '
-    def append_missing($v): if index($v) then . else . + [$v] end;
-    .resume_protocol.read_this_file_on = (
-      (.resume_protocol.read_this_file_on // [])
-      | append_missing("task_start")
-      | append_missing("session_resume")
-      | append_missing("context_compaction")
-      | append_missing("phase_transition")
-      | append_missing("before_final_response")
-    )
-    | .resume_protocol.read_phase_refs = (.resume_protocol.read_phase_refs // "on_phase_entry_only")
-    | .resume_protocol.phase_refs_source = (.resume_protocol.phase_refs_source // "docs/PHASE_REFS.json")
-  ' "$state_file" > "$FORGEKIT_TMP"; then
-    if cmp -s "$FORGEKIT_TMP" "$state_file"; then
-      forgekit_tmp_cleanup
-      echo "ok:   .context/workflow-state.json resume_protocol"
-    else
-      commit_sibling_tmp "$state_file"
-      echo "update: .context/workflow-state.json resume_protocol"
-    fi
-  else
-    forgekit_tmp_cleanup
-    echo "warn: could not update .context/workflow-state.json" >&2
-  fi
-else
-  echo "warn: jq not found; leaving existing .context/workflow-state.json unchanged" >&2
+if [ "$dry_run" = 0 ]; then
+  pass=apply
+  for rel in AGENTS.md CLAUDE.md; do
+    update_file "$templates/$rel" "$rel" entrypoint
+  done
+  update_file "$forgekit_root/scripts/worktree-add.sh" "scripts/worktree-add.sh"
+  while IFS= read -r src; do
+    update_file "$src" "${src#"$templates"/}"
+  done < <(find "$templates/docs" -type f | sort)
 fi
 
-gitignore="$target/.gitignore"
-if [ ! -e "$gitignore" ] || ! grep -qxF ".context/" "$gitignore"; then
-  # Through a sibling temp file, never an in-place append: an existing
-  # read-only (0444) .gitignore is replaced keeping its mode. A .gitignore
-  # link was refused by check_managed_destinations before any write, so one
-  # here appeared since (a race with another process): append_line_via_tmp
-  # re-checks it with write_target_problem and refuses one that resolves
-  # outside the repository; an in-repo link becomes a regular copy with the
-  # line added, never written through (chmod-race tests, case 28).
-  append_line_via_tmp "$gitignore" ".context/" "$target" || exit 1
-  echo "update: .gitignore"
+install_helper_mode
+install_state update
+install_gitignore
+if [ "$dry_run" = 1 ]; then
+  "$forgekit_root/scripts/check-harness-sync.sh" "$target" --after-update
+  exit 0
 fi
 
 echo ""

@@ -78,6 +78,15 @@ opt out per-file via a `forgekit-override:` marker.
 EOF
 }
 
+# Installer previews call this only after a successful path and drift
+# preflight. Check what will survive the proposed copies (local titles,
+# overrides, aliases and stale files), without materializing a target tree.
+projection=""
+if [ "$#" = 2 ] && [ -d "$1" ] && [ "${1#/}" != "$1" ]; then
+  case "$2" in
+    --after-bootstrap|--after-update) projection="$2"; set -- "$1" ;;
+  esac
+fi
 if [ "$#" -ne 1 ]; then
   usage >&2
   exit 2
@@ -212,12 +221,19 @@ guard_outside_repo() {
 
 # Apply every ENTRYPOINT_HOST_RULES row whose file column is $2.
 check_host_rules() {
-  local target_file="$1" name="$2"
+  local target_file="$1" name="$2" body="${3:-}"
   local host file max_bytes frontmatter size first_line
   while IFS='|' read -r host file max_bytes frontmatter; do
     [ -n "$host" ] && [ "$file" = "$name" ] || continue
     if [ "$max_bytes" != "-" ]; then
-      size="$(wc -c < "$target_file" | tr -d '[:space:]')"
+      if [ -n "$body" ]; then
+        size="$({ head -n 1 "$target_file"; tail -n +2 "$body"; } | wc -c | tr -d '[:space:]')"
+        if [ -n "$(head -n 1 "$target_file" | tail -c 1)" ]; then
+          size=$((size + 1))
+        fi
+      else
+        size="$(wc -c < "$target_file" | tr -d '[:space:]')"
+      fi
       if [ "$size" -gt "$max_bytes" ]; then
         note_host_rule_drift "SIZE:  $name is ${size} bytes (> ${max_bytes}-byte $host per-file load cap; the tail is truncated silently — move detail into docs/)"
       fi
@@ -240,6 +256,16 @@ check_template_entrypoint() {
   local f="$root/$name"
   # Guarded here as well as in check_title_only so host rules are skipped too.
   guard_outside_repo "$f" "$name" && return 0
+  if [ -n "$projection" ]; then
+    if [ "$projection" = --after-bootstrap ] || [ ! -s "$f" ]; then
+      check_host_rules "$templates/$name" "$name"
+    elif has_override "$f"; then
+      check_host_rules "$f" "$name"
+    else
+      check_host_rules "$f" "$name" "$templates/$name"
+    fi
+    return 0
+  fi
   check_title_only "$f" "$templates/$name" "$name"
   [ -f "$f" ] || return 0
   check_host_rules "$f" "$name"
@@ -252,6 +278,10 @@ check_alias_entrypoint() {
   # the same outside file are a LINK, not a deduplicated alias.
   guard_outside_repo "$f" "$name" && return 0
   if [ -L "$f" ]; then
+    if [ -n "$projection" ] && link_chain_reaches "$f" "$a"; then
+      # A currently dangling alias becomes valid when AGENTS.md is added.
+      return 0
+    fi
     if [ -e "$f" ] && [ -e "$a" ] && [ "$f" -ef "$a" ]; then
       echo "ok:    $name (symlink to $alias_of — deduplicated by realpath)"
     else
@@ -284,6 +314,7 @@ EOF
 }
 
 check_exact() {
+  if [ -n "$projection" ]; then return 0; fi
   local target_file="$1" template_file="$2" label="$3"
   if [ ! -f "$template_file" ]; then
     note_drift "template missing (forgekit bug): $template_file"
@@ -335,7 +366,11 @@ if [ -n "$mode_internal" ]; then
   check_entrypoints "$forgekit_root"
   check_exact "$forgekit_root/docs/PHASE_REFS.json" "$templates/docs/PHASE_REFS.json" "docs/PHASE_REFS.json"
 else
-  echo "Downstream harness sync check: $mode_target"
+  if [ -n "$projection" ]; then
+    echo "Projected sync after installation: $mode_target"
+  else
+    echo "Downstream harness sync check: $mode_target"
+  fi
 
   # Entrypoints — title-line diff allowed, plus host load rules.
   check_entrypoints "$mode_target"
@@ -421,5 +456,6 @@ if [ "$drift" -ne 0 ]; then
   exit 1
 fi
 
+if [ -n "$projection" ]; then exit 0; fi
 echo "all checked files in sync"
 exit 0

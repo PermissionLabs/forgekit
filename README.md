@@ -65,24 +65,28 @@ In your product repo, ask your agent:
 Or run the script directly from a local checkout of forgekit:
 
 ```bash
+./scripts/bootstrap.sh /path/to/product-repo --dry-run
 ./scripts/bootstrap.sh /path/to/product-repo
 ```
 
 The script copies `AGENTS.md`, `CLAUDE.md`, `docs/`, seeds
 `.context/workflow-state.json`, copies `scripts/worktree-add.sh`, and adds
 `.context/` to the target's `.gitignore`. It refuses to overwrite without
-`--force`, and never overwrites `docs/PROJECT_CONTEXT.md`.
+`--force`. Even with `--force`, bootstrap leaves existing
+`docs/PROJECT_CONTEXT.md` and `.context/workflow-state.json` untouched.
 
 For a repo that already uses ForgeKit, run the update helper from this checkout
 instead of bootstrapping from scratch:
 
 ```bash
-./scripts/update-harness.sh /path/to/product-repo --force
+./scripts/update-harness.sh /path/to/product-repo --dry-run
+./scripts/update-harness.sh /path/to/product-repo
 ```
 
+If local changes conflict, review `--dry-run --force` before applying `--force`.
 The update helper preserves `docs/PROJECT_CONTEXT.md` and existing task state,
-adds `docs/PHASE_REFS.json`, and updates `.context/workflow-state.json` with
-`resume_protocol.phase_refs_source` when `jq` is available.
+adds `docs/PHASE_REFS.json`, and fills missing resume defaults when `jq`
+is available. Both scripts seed compact v2 only when the state file is absent.
 
 See `docs/BOOTSTRAP.md` for the full procedure (used by agents and humans),
 including a manual fallback when the script can't run.

@@ -1438,6 +1438,7 @@ SHIM
 chmod +x "$TMP_DIR/term-mv-marker-shim/mv"
 
 repo="$(new_repo a7-boot-trap)"
+chmod 644 "$repo/scripts/worktree-add.sh" # trigger the chmod shim
 mkdir -p "$repo/.harness"
 printf 'node_modules/\n' > "$repo/.harness/gitignore"
 rm -f "$TMP_DIR/term-mv-reached"
@@ -1454,6 +1455,7 @@ expect_no_tmp "$repo"
 # with a regular .gitignore holding the line, and never writes through it.
 for writer in bootstrap update-harness; do
   repo="$(new_repo "race-gitignore-$writer")"
+  chmod 644 "$repo/scripts/worktree-add.sh"
   mkdir -p "$repo/.harness"
   printf 'node_modules/\n' > "$repo/.harness/gitignore"
   printf '\nlocal edit\n' >> "$repo/CLAUDE.md"
@@ -1479,6 +1481,7 @@ chmod 600 "$TMP_DIR/outside-race/secret"
 race_hash="$(hash_of "$TMP_DIR/outside-race/secret")"
 for writer in bootstrap update-harness; do
   repo="$(new_repo "race-outside-$writer")"
+  chmod 644 "$repo/scripts/worktree-add.sh"
   printf '\nlocal edit\n' >> "$repo/CLAUDE.md"
   LABEL="$writer refuses an outside .gitignore link that appears after the pre-check"
   CASES=$((CASES + 1))

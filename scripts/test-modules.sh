@@ -21,6 +21,7 @@ run() {
 
 run "internal template parity" bash "$ROOT/scripts/check-harness-sync.sh" --forgekit
 run "harness sync script contract" bash "$ROOT/scripts/test-check-harness-sync.sh"
+run "installation and preview lifecycle" bun test "$ROOT/scripts/install.test.ts"
 run "workflow-state tests" bun test "$ROOT/modules/workflow-state/state.test.ts"
 run "docs-index tests" bun test "$ROOT/modules/docs-index/docs-index.test.ts"
 run "Codex hook adapter contract" bash "$ROOT/modules/host-adapters/test-codex-hook-adapter.sh"
@@ -57,6 +58,7 @@ run "module shell syntax" syntax_check_each \
   "$ROOT/scripts/bootstrap.sh" \
   "$ROOT/scripts/check-harness-sync.sh" \
   "$ROOT/scripts/check-target-paths.sh" \
+  "$ROOT/scripts/lib/install.sh" \
   "$ROOT/scripts/lib/repo-paths.sh" \
   "$ROOT/scripts/test-check-harness-sync.sh" \
   "$ROOT/scripts/update-harness.sh" \
