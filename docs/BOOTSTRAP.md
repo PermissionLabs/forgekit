@@ -83,6 +83,42 @@ remain after copying. On a real update, these final sync errors can surface
 **after** files have changed. A preview cannot predict write failures or
 concurrent edits. Pause other writers and review the target diff afterward.
 
+## Update results for automation
+
+Pass `--porcelain` once to `update-harness.sh`. It works with `--force`
+and `--dry-run` and needs no extra tools. Human output goes to stderr.
+Capture stdout separately, outside the target. For example, an update
+that restores a missing file and then finds a stale review document
+exits 1 and writes these tab-separated lines to stdout.
+
+```text
+forgekit-update-v1	apply	verification_failed	1	1
+changed	docs/PHASE_REFS.json
+```
+
+The first line contains the version, mode (`apply` or `preview`), result,
+decimal exit status and number of changed paths. Each subsequent line
+contains `changed`, a tab and a target-relative file path. This covers
+completed copies, state and ignore-file updates and mode changes.
+A copied helper that also needs chmod appears once.
+Split only on the first tab in path records. The list excludes directories,
+temporary files, planned actions and unrelated edits.
+
+| Result | Meaning |
+| --- | --- |
+| `blocked` | Preflight stopped either mode before writes, for example on DRIFT. |
+| `preview` / `preview_failed` | Projected sync passed / failed. Neither writes files. |
+| `apply_failed` | Apply stopped before completing a file change. |
+| `partial` | Apply stopped after at least one file changed, before final sync. |
+| `verification_failed` | Final sync failed. Check the path records to see whether anything changed. |
+| `success` | Final sync passed. An empty list means the update was a no-op. |
+
+Help and argument errors (exit 2 for invalid usage) have no result record.
+Keep the process exit code even when collecting stdout. Treat missing,
+truncated or unrecognized results as indeterminate. A killed process may
+leave changes behind. Inspect the target before retrying. See the
+[rollback checklist](RELEASE_CANDIDATE.md#roll-back-a-trial).
+
 ## Existing repo update path
 
 Use this when a repo already has ForgeKit and should receive newer harness

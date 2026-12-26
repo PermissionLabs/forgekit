@@ -2,7 +2,9 @@
 # Shared by bootstrap and update-harness. Keep path checks in the callers,
 # before any content comparison, including in preview mode.
 parse_install_args() {
-  local arg
+  local installer="$1" arg
+  shift
+  porcelain=0
   target=""
   force=""
   dry_run=0
@@ -10,11 +12,25 @@ parse_install_args() {
     case "$arg" in
       --force) [ -z "$force" ] || return 1; force=--force ;;
       --dry-run) [ "$dry_run" = 0 ] || return 1; dry_run=1 ;;
+      --porcelain) [ "$installer" = update ] && [ "$porcelain" = 0 ] || return 1; porcelain=1 ;;
       --*) return 1 ;;
       *) [ -z "$target" ] && [ -n "$arg" ] || return 1; target="$arg" ;;
     esac
   done
   [ -n "$target" ]
+}
+
+# Record completed writes only. A helper copy followed by chmod is one path.
+changed_paths=()
+record_change() {
+  local rel
+  if [ "${porcelain:-0}" != 1 ]; then return 0; fi
+  if [ "${#changed_paths[@]}" -gt 0 ]; then
+    for rel in "${changed_paths[@]}"; do
+      if [ "$rel" = "$1" ]; then return 0; fi
+    done
+  fi
+  changed_paths+=("$1")
 }
 
 preview() {
@@ -53,6 +69,7 @@ install_state() {
     preview "ADD: $rel (compact v2 seed)"
     if [ "$dry_run" = 0 ]; then
       safe_copy_file "${templates:?}/.context/workflow-state.compact.example.json" "$file"
+      record_change "$rel"
       echo "copy: $rel"
     fi
     return 0
@@ -74,6 +91,7 @@ install_state() {
     make_sibling_tmp "$file"
     printf '%s\n' "$next" > "$FORGEKIT_TMP"
     commit_sibling_tmp "$file"
+    record_change "$rel"
     echo "update: $rel resume_protocol"
   fi
 }
@@ -106,6 +124,7 @@ install_gitignore() {
     echo "$action: .gitignore (append .context/)"
   else
     append_line_via_tmp "$file" ".context/" "$target"
+    record_change .gitignore
     echo "update: .gitignore"
   fi
 }
@@ -119,6 +138,7 @@ install_helper_mode() {
       chmod +x "$helper"
       # A restrictive umask can mask even the owner's execute bit.
       [ -x "$helper" ] || chmod u+x "$helper"
+      record_change scripts/worktree-add.sh
     fi
   fi
 }

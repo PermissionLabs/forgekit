@@ -62,7 +62,9 @@ test("selfTest through the profile-enforcing codex stand-in: passes when enforce
   const probe = sandbox.makeProbe();
   try {
     assert.ok(probe.probes.privateTmp?.startsWith("/private/tmp/"), "a /private/tmp probe file is created");
-    assert.ok(probe.probes.home?.startsWith(os.homedir() + path.sep), "a $HOME probe file is created");
+    assert.ok(probe.probes.home, probe.errors.join("\n"));
+    // makeProbe resolves its private directory, including /tmp -> /private/tmp.
+    assert.equal(path.dirname(path.dirname(probe.probes.home)), fs.realpathSync(os.homedir()));
     const common = { exe, args: sandbox.profileArgs(p), cwd: snap, probes: probe.probes, codexHome: path.join(tmp, "outside"), insideFile: path.join(snap, "src", "a.ts") };
     const seen = [];
     const ok = sandbox.selfTest({ ...common, env: process.env, run: (b, a, o) => { seen.push(o.env.CODEX_HOME); return spawnSync(b, a, o); } });
@@ -85,11 +87,12 @@ test("selfTest through the profile-enforcing codex stand-in: passes when enforce
 const realCodex = DARWIN ? sandbox.codexRuntime("codex", process.env.PATH) : { error: "not macOS" };
 test("real codex: the generated profile with the exact exec config flags is enforced by codex's Seatbelt (outside, /private/tmp and $HOME reads, CODEX_HOME listing, snapshot write denied)", { skip: (realCodex.error || realCodex.script) && `native codex not available (${realCodex.error ?? "script install"})` }, () => {
   const node = sandbox.nodeRuntime(process.env.PATH);
-  const p = sandbox.permissionProfile({ snapshot: snap, codexRoot: realCodex.root, nodeRoot: node?.root });
+  const codexHome = fs.mkdtempSync(path.join(tmp, "codex-home-"));
+  const p = sandbox.permissionProfile({ snapshot: snap, codexRoot: realCodex.root, nodeRoot: node?.root, codexHome });
   const probe = sandbox.makeProbe();
   try {
     const pin = { config: {} };
-    const st = sandbox.selfTest({ exe: realCodex.exe, args: codexConfigArgs(pin, sandbox.profileArgs(p)), cwd: snap, probes: probe.probes, codexHome: path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex")), insideFile: path.join(snap, "src", "a.ts"), env: process.env });
+    const st = sandbox.selfTest({ exe: realCodex.exe, args: codexConfigArgs(pin, sandbox.profileArgs(p)), cwd: snap, probes: probe.probes, codexHome, insideFile: path.join(snap, "src", "a.ts"), env: process.env });
     assert.equal(st.ok, true, JSON.stringify(st.raw));
   } finally { probe.cleanup(); }
 });
@@ -106,6 +109,10 @@ test("selfTest fails closed when a probe is missing; makeProbe records creation 
   const full = sandbox.selfTest({ ...common, probes: all });
   assert.equal(full.ok, true);
   assert.deepEqual(full.unavailable, []);
+  const missingHome = sandbox.selfTest({ ...common, probes: all, run: (bin, args) =>
+    args.includes("/bin/ls") ? { status: 1, stderr: "No such file or directory" } : run(bin, args) });
+  assert.equal(missingHome.codexHomeListDenied, false);
+  assert.equal(missingHome.ok, false);
   for (const k of Object.keys(all)) {
     const st = sandbox.selfTest({ ...common, probes: { ...all, [k]: null } });
     assert.equal(st.ok, false, `missing ${k} probe must not pass`);
