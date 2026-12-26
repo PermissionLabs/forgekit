@@ -13,7 +13,7 @@ parse_install_args() {
       --force) [ -z "$force" ] || return 1; force=--force ;;
       --dry-run) [ "$dry_run" = 0 ] || return 1; dry_run=1 ;;
       --porcelain) [ "$installer" = update ] && [ "$porcelain" = 0 ] || return 1; porcelain=1 ;;
-      --*) return 1 ;;
+      -h|--*) return 1 ;;
       *) [ -z "$target" ] && [ -n "$arg" ] || return 1; target="$arg" ;;
     esac
   done
@@ -135,9 +135,9 @@ install_helper_mode() {
     if [ "$dry_run" = 1 ]; then
       echo "MODE: scripts/worktree-add.sh (make executable)"
     else
-      chmod +x "$helper"
-      # A restrictive umask can mask even the owner's execute bit.
-      [ -x "$helper" ] || chmod u+x "$helper"
+      # Permit owner execution even under a restrictive umask. Keep the
+      # caller's group/other mask and complete the mode change in one step.
+      (umask u+x && chmod +x "$helper")
       record_change scripts/worktree-add.sh
     fi
   fi

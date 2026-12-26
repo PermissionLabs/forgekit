@@ -2,7 +2,7 @@
 
 ## Intent and implementation
 
-Keep existing exit codes, preflight and state preservation while making an
+Keep ordinary exit codes, preflight and state preservation while making an
 update safe to interpret after exit 1. The opt-in [v1 result](../BOOTSTRAP.md#update-results-for-automation)
 separates diagnostics from completed writes. File replacement is atomic per
 file. A multi-file update can stop midway. See the [unreleased candidate
@@ -13,7 +13,10 @@ a physical path under `/private/tmp`, and listing a missing Codex directory
 can fail with ENOENT. Compare physical parents and supply a private existing
 directory for the denial check. Sandbox and adapter implementations are
 unchanged. The macOS job runs both test files under two fresh homes alongside
-the existing Ubuntu job.
+the existing Ubuntu job. It also checks the installer and template sync.
+In porcelain mode a trapped signal suppresses the result and preserves
+the conventional signal exit code. A rename may have completed before
+the script had time to record it.
 
 ## Verification
 

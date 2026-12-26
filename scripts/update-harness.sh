@@ -69,10 +69,16 @@ finish_update() {
 if [ "$porcelain" = 1 ]; then
   exec 3>&1 1>&2
   trap finish_update EXIT
+  # A signal can arrive between a rename and record_change. Only clean
+  # up in that case. A complete-looking result could omit committed files.
+  trap 'trap forgekit_tmp_cleanup EXIT; exit 129' HUP
+  trap 'trap forgekit_tmp_cleanup EXIT; exit 130' INT
+  trap 'trap forgekit_tmp_cleanup EXIT; exit 141' PIPE
+  trap 'trap forgekit_tmp_cleanup EXIT; exit 143' TERM
 else
   trap forgekit_tmp_cleanup EXIT
+  trap 'exit 1' HUP INT TERM
 fi
-trap 'exit 1' HUP INT TERM
 
 preview "DRY RUN: proposed actions only. Conflicts block all writes."
 

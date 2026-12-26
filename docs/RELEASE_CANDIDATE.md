@@ -59,7 +59,9 @@ be filled. Verify entrypoint loading in the intended host before acceptance.
 
 Discard a disposable trial after inspection. For an existing installation,
 stop writers and compare the [update result](BOOTSTRAP.md#update-results-for-automation),
-status, diff and ignored state against the saved baseline, even on exit 1.
+status, diff and ignored state against the saved baseline, including after
+an interruption. Check for newly created empty directories as well. A
+failed first write can leave them behind even when Git lists no changes.
 Restore changed files and modes from the backup. Remove a new file only
 after confirming it was absent before the trial and has no later edits.
 Restore the ignored task separately if changed. Avoid blanket resets or

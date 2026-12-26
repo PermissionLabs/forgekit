@@ -285,6 +285,11 @@ test("porcelain distinguishes preflight drift, projected errors and verification
   run(0, bootstrap, repo);
   unchanged(2, bootstrap, repo, "--porcelain");
   unchanged(2, update, repo, "--porcelain", "--porcelain");
+  for (const help of ["-h", "--help"]) {
+    const invalid = spawnSync(update, [help, "--porcelain"], { encoding: "utf8" });
+    expect(invalid.status).toBe(2);
+    expect(invalid.stdout).toBe("");
+  }
   const workflow = "docs/WORKFLOW.md";
   const original = read(join(repo, workflow));
   writeFileSync(join(repo, workflow), "local edit");
@@ -310,6 +315,31 @@ test("porcelain distinguishes preflight drift, projected errors and verification
   expect(result(repo, 1, "blocked", [], "--force")).toContain("symlink in managed destination");
 }, 60_000);
 
+test("interrupted updates cannot report zero changes after a completed rename", () => {
+  const repo = fixture();
+  run(0, "git", "init", "-q", repo);
+  run(0, bootstrap, repo);
+  const file = join(repo, "AGENTS.md");
+  writeFileSync(join(dir, "mv"), [
+    "#!/bin/sh",
+    '/bin/mv "$@" || exit 1',
+    'kill -"$INTERRUPT" "$PPID"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  for (const [signal, code] of Object.entries({ HUP: 129, INT: 130, PIPE: 141, TERM: 143 })) {
+    rmSync(file);
+    const interrupted = spawnSync(update, [repo, "--porcelain"], {
+      encoding: "utf8",
+      env: { ...process.env, INTERRUPT: signal, PATH: dir + ":" + process.env.PATH },
+    });
+    expect(interrupted.status, interrupted.stderr).toBe(code);
+    expect(interrupted.stdout).toBe("");
+    expect(read(file)).toBe(read(join(root, "templates/AGENTS.md")));
+    expect(readdirSync(repo).some((name) => name.includes("forgekit-tmp"))).toBe(false);
+  }
+  result(repo, 0, "success", []);
+}, 60_000);
+
 test("porcelain lists only committed paths on failure, retry and mode-only changes", () => {
   const repo = fixture();
   run(0, "git", "init", "-q", repo);
@@ -320,19 +350,21 @@ test("porcelain lists only committed paths on failure, retry and mode-only chang
   // Interrupt the second rename, then retry while the first file is current.
   const shim = join(dir, "mv");
   writeFileSync(shim, '#!/bin/sh\ncase "$3" in */CLAUDE.md) exit 1 ;; esac\nexec /bin/mv "$@"\n', { mode: 0o755 });
-  const oldPath = process.env.PATH!;
-  try {
-    process.env.PATH = dir + ":" + oldPath;
-    result(repo, 1, "partial", ["AGENTS.md"]);
-    expect(read(join(repo, "AGENTS.md"))).toBe(read(join(root, "templates/AGENTS.md")));
-    expect(readdirSync(repo).some((name) => name.includes("forgekit-tmp") || name === "CLAUDE.md")).toBe(false);
-    // A failed rename can change the parent mtime, even without a completed write.
-    const retry = spawnSync(update, [repo, "--porcelain"], { encoding: "utf8" });
-    expect(retry.status).toBe(1);
-    expect(retry.stdout).toBe("forgekit-update-v1\tapply\tapply_failed\t1\t0\n");
-  } finally {
-    process.env.PATH = oldPath;
-  }
+  // Bun 1.3.14 can inherit the original PATH when env is omitted.
+  // Scope the failing mv to these two children, leaving the retry below clean.
+  const withFailingRename = () => spawnSync(update, [repo, "--porcelain"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+  });
+  const partial = withFailingRename();
+  expect(partial.status, partial.stderr).toBe(1);
+  expect(partial.stdout).toBe("forgekit-update-v1\tapply\tpartial\t1\t1\nchanged\tAGENTS.md\n");
+  expect(read(join(repo, "AGENTS.md"))).toBe(read(join(root, "templates/AGENTS.md")));
+  expect(readdirSync(repo).some((name) => name.includes("forgekit-tmp") || name === "CLAUDE.md")).toBe(false);
+  // A failed rename can change the parent mtime, even without a completed write.
+  const retry = withFailingRename();
+  expect(retry.status, retry.stderr).toBe(1);
+  expect(retry.stdout).toBe("forgekit-update-v1\tapply\tapply_failed\t1\t0\n");
   result(repo, 0, "success", ["CLAUDE.md", helper, state, ".gitignore"]);
   chmodSync(join(repo, helper), 0o600);
   result(repo, 0, "success", [helper]);

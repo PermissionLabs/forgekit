@@ -114,9 +114,11 @@ temporary files, planned actions and unrelated edits.
 | `success` | Final sync passed. An empty list means the update was a no-op. |
 
 Help and argument errors (exit 2 for invalid usage) have no result record.
-Keep the process exit code even when collecting stdout. Treat missing,
-truncated or unrecognized results as indeterminate. A killed process may
-leave changes behind. Inspect the target before retrying. See the
+Keep the process exit code even when collecting stdout. HUP, INT, PIPE and
+TERM interrupt reporting (exit 129, 130, 141 and 143 respectively). Treat
+signal exits, missing or truncated results, unknown records and mismatches
+in exit code or path count as indeterminate. A file may have been replaced
+just before interruption. Inspect the target before retrying. See the
 [rollback checklist](RELEASE_CANDIDATE.md#roll-back-a-trial).
 
 ## Existing repo update path
