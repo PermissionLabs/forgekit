@@ -6,8 +6,9 @@ The keyring runtime could then remove it. A synthetic test using the existing
 pre-1.5.25 deletion behavior reproduced the loss while the review reported success.
 
 All CLI reviews now run in a disposable profile. The copied files determine
-whether to use file storage. The keyring remains available when the copy has
-no sign-in files. Only the legacy 1.4 par runtime still links the profile.
+whether to use file storage. When the copy has no token file, the runner
+leaves file storage unforced so the CLI can try the OS keyring.
+Only the legacy 1.4 par runtime still links the profile.
 A private folder isolates writes to the profile. It does not isolate the OS
 keyring, or prevent other programs from modifying T3's files.
 
@@ -46,8 +47,21 @@ missing, while a fresh login can create another one.
   passed 185 tests with one Linux-only skip.
 - No real sign-in or sign-out was performed in the test.
 
+## Remaining risk
+
+The simulated CLI checks file isolation and the storage choice. It cannot
+verify that agy 1.5.18 can find and refresh an existing OS keyring entry
+with only the copied settings and installation ID. The live Antigravity
+review used file storage on 1.6.4. Keyring-only login remains unverified.
+If the runtime requests a fresh login, the review stops with `auth_required`.
+
 ## Review Cycles
 
 | Cycle | Scope | Result |
 | --- | --- | --- |
 | Local 1 | Code and security checklists | No findings. Checked cleanup, private permissions, the storage decision and the legacy branch. |
+| Independent 1, `66d9177` | Antigravity and Claude, all four dimensions | On 2026-12-26 the user approved Claude for this change despite the weekly usage pace. Both reviewers requested fixes. |
+| A1, C4 | Legacy evidence | fixed. The par test checks the live link and absence of CLI storage metadata. |
+| A2, C2 | Session cleanup | fixed. CLI warnings, limits, tests and documentation distinguish skipped selective cleanup from disposal of the whole private profile. |
+| C1 | Keyring verification | fixed. The record now distinguishes the storage choice from a verified keyring refresh and describes the untested case above. |
+| C3 | Earlier change record | fixed. The file sign-in record links to its replacement for keyring runs. |

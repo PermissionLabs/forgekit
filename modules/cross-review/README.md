@@ -184,7 +184,7 @@ another reviewer or model. Raw logs are scrubbed of token-like strings and Googl
 | No MCP | `--strict-mcp-config --mcp-config '{"mcpServers":{}}'`, `--safe-mode` | `--ignore-user-config` (MCP servers live there), `--disable plugins/apps` | `mcpServers: []`, isolated `GEMINI_HOME` without `config/` |
 | No delegation | Agent tool not in `--tools` | `--disable multi_agent[_v2]` | ≤1.4: `invoke_subagent` not enabled; 1.5: available, caught after the fact by the audit (`incomplete`) |
 | Ignore user settings | `--setting-sources ""`, `--restricted`, `--safe-mode`, `--disable-slash-commands` | `--ignore-user-config`, `--ignore-rules` | isolated `GEMINI_HOME` (only `antigravity-acp/`, linked or private) |
-| No session persistence | `--no-session-persistence` | `--ephemeral` | not possible: session files deleted afterwards when `.meta` cwd (≤1.4) or every session-database workspace URI (1.5) matches |
+| No session persistence | `--no-session-persistence` | `--ephemeral` | Sessions are written to disk. CLI teardown removes the disposable profile even if the session ID or workspace check skips selective cleanup. Legacy par deletes session files only when the `.meta` cwd matches. |
 | Never | `--dangerously-*`, `bypassPermissions`, `acceptEdits`, `--add-dir` | anything outside the exact argv shape the runner builds (flag allowlist; every `-c` byte-identical to a runner-generated value); in particular `-s`/`--sandbox`/`sandbox_mode` in any form, `-p`/`--profile`/`-c profile=`, `--include-managed-config*`, `-P…`, `-a…`, `--enable`, `--sandbox-state*`, `--full-auto`, `--add-dir`, `--dangerously-*` | `allow_*`, `reject_always` |
 
 Every spawned host argv (full, untruncated) is checked against the bypass list before anything is

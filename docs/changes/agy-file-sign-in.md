@@ -18,6 +18,9 @@ cause is inferred from the times, the version and that entry.
 
 ## Change
 
+The [keyring isolation change](agy-keyring-private-profile.md) supersedes the no-token
+case below. CLI reviews now use a private folder for both storage modes.
+
 - When T3 signs in through a token file, the 1.5 child gets a private profile folder: copies of the sign-in
   files, `installation_id` and `settings.json` (folder 0700, files 0600), with
   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. It refreshes, rewrites or deletes only its copy, and its sessions

@@ -146,6 +146,8 @@ test("happy path (<= 1.4 par): one turn per group, contiguous ids, proxy model p
   assert.ok(ev.attempts.every((a) => a.proxyModels.length === 1));
   assert.equal(ev.reported.model, "gemini-4-neon");
   assert.equal(ev.isolation.runtime, "1.10.0"); // highest version, not directory order (A31)
+  assert.equal(ev.isolation.antigravityAcpLink, profileAcp);
+  assert.equal(Object.hasOwn(ev.isolation, "signInStorage"), false);
   assert.deepEqual(ev.extra.sessionCleanup.removed.sort(), ["11111111-1111-4111-8111-111111111111.db", "11111111-1111-4111-8111-111111111111.meta"]);
   assert.equal(fs.existsSync(ev.isolation.geminiHome), false);
   assert.ok(ev.extra.process.signals.every((s) => s.sig === undefined || s.why === "child alive"));
@@ -701,6 +703,9 @@ ctest("cli layout: selective cleanup is skipped when the database workspace is n
   const ev = await goCli({ workspace: "/somewhere/else" });
   withheld(ev, /model_unconfirmed/);
   assert.equal(ev.extra.sessionCleanup.skipped, "session database workspace differs from runner cwd");
+  assert.ok(ev.warnings.includes(`selective session cleanup skipped: ${ev.extra.sessionCleanup.skipped}`));
+  assert.ok(!ev.warnings.some(w => w.includes("session files not removed")));
+  assert.ok(ev.hostLimits.some(limit => limit.includes("disposable profile")));
   assert.deepEqual(ev.extra.sessionCleanup.removed, []);
   assert.equal(fs.existsSync(ev.isolation.geminiHome), false);
   for (const item of ev.extra.sessionCleanups) assert.equal(fs.existsSync(path.join(profileAcp, "conversations", item.sessionId + ".db")), false);

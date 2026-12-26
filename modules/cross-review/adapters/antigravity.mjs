@@ -29,8 +29,8 @@
 //  - Every turn (first and retry) is checked for timeout, upstream failure, RPC error, non-end_turn stop reason,
 //    fatal agent errors and auth prompts before its text is used; any of them withholds the review.
 //  - Per-turn schema validation with contiguous ids across turns and at most one corrective re-ask.
-//  - Process-group cleanup signals the group only while it is provably ours; session files removed only when
-//    the .meta cwd ("par") or every workspace URI in the session database ("cli", no .meta) equals this run's cwd.
+//  - Process-group cleanup signals the group only while it is provably ours. Selective session cleanup checks
+//    the .meta cwd ("par") or database workspace ("cli"). CLI teardown separately removes the disposable profile.
 import { spawn, execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -108,7 +108,7 @@ export const usesFileSignIn = (acpDir) => TOKEN_FILES.slice(0, 2).some((name) =>
 
 /**
  * Give the reviewer its own profile folder: the sign-in files, installation id and settings, copied as bytes (0600).
- * agy then refreshes, rewrites or deletes only its copy, so a review can never sign T3 out. Returns a function that
+ * Profile writes stay in the copy. The OS keyring remains shared. Returns a function that
  * removes the folder. When this process exits or is interrupted before that, `stopWriter` (must kill the runtime
  * synchronously) runs first: a live runtime could otherwise write a refreshed token back. An interrupt is re-raised
  * only when no other listener handles it.
@@ -337,8 +337,7 @@ export async function run(ctx) {
   const scopeFiles = input.files.filter((f) => f.kind === "scope");
 
   // ---- runtime + profile (directory names only; files inside are not opened, except the runtime's
-  // .install-complete.json, a session's .meta/.db and, on 1.5 when T3 signs in through a token file, the files
-  // privateProfile() copies as bytes)
+  // .install-complete.json, a session's .meta/.db and the files privateProfile() copies as bytes for every CLI run)
   const roots = installationRoots(rt);
   const runtime = findRuntime(roots.runtime);
   const { root: runtimeRoot, version, layout } = runtime;
@@ -716,7 +715,7 @@ export async function run(ctx) {
   };
 
   // Inspect each native session after the producer exits, including records written
-  // during a later attempt. Ownership is required for both using and removing its data.
+  // during a later attempt. Check ownership before using the session or deleting individual files.
   const confirmAndCleanSession = async (sessionId) => {
     const sc = { sessionId: sessionId ?? null, removed: [], skipped: null };
     const attempt = out.attempts.find((rec) => rec.sessionId === sessionId);
@@ -757,7 +756,10 @@ export async function run(ctx) {
       attempt.generationModels = [];
       reasons.push(`model_unconfirmed:${attempt.label}${sc.skipped ? " (" + sc.skipped + ")" : ""}`);
     }
-    if (sc.skipped && sessionId) out.warnings.push(`session files not removed: ${sc.skipped}`);
+    if (sc.skipped && sessionId) {
+      const warning = cli ? "selective session cleanup skipped" : "session files not removed";
+      out.warnings.push(`${warning}: ${sc.skipped}`);
+    }
     return sc;
   };
 
@@ -887,7 +889,7 @@ export async function run(ctx) {
   out.limits = cli ? [
     "Antigravity does not report the model per response; the pin is checked from set_config_option and from the session database's per-generation model records (gen_metadata), whose layout may change between runtime versions.",
     "Runtime 1.5 ignores the enabledTools allowlist: the tool restriction is enforced after the fact by the audit (any non-read tool makes the run incomplete) and, for edits and commands, by rejecting every permission request.",
-    "Every prompt has its own native session. Session files are removed after the run when the database confirms both its session ID and snapshot workspace.",
+    "Every prompt has its own native session. Selective cleanup requires a matching session ID and snapshot workspace. Teardown removes the disposable profile even when selective cleanup is skipped.",
   ] : [
     "Antigravity does not report the model per response; the pin is checked from set_config_option and the local proxy's stderr line on every turn, which may change between runtime versions.",
     "Session persistence cannot be disabled; session files are deleted after the run when their .meta cwd matches.",
