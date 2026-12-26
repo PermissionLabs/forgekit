@@ -13,13 +13,20 @@ keyring, or prevent other programs from modifying T3's files.
 
 ## December 26 incident
 
-Two reviewers overlapped. One used a private copy. The other linked the
-live profile at 13:08:35 KST, then refreshed a keyring sign-in at 13:08:36.
+Two reviewers overlapped. The one pinned to `58b7959` used a private copy.
+The worktree pinned to `cc98deb` linked the live profile at 13:08:35 KST, then refreshed a keyring sign-in at 13:08:36.
 macOS recorded removal of the login file during that startup, between
 13:08:35 and 13:08:52. The file event has no process ID. A later in-memory
 refresh message did not correspond to a new file.
 
-The standalone checkout on that machine was still on `6aeb489`. Updating
+The chat process used the local CLI at 1.6.4. The reviewers selected the
+only T3-managed CLI, 1.5.18. That release has a [known keyring refresh
+bug](https://github.com/google-antigravity/antigravity-cli/issues/2030)
+fixed in 1.5.25. Verify the managed runtime in `isolation.runtime` even
+when the terminal and chat already report a newer version. Older worktrees
+keep their pinned runner until updated.
+
+The separate standalone checkout was still on `6aeb489`. Updating
 it to `58b7959` brought in the [file sign-in fix](agy-file-sign-in.md).
 When investigating recurrence, check the actual runner checkout and any
 pinned submodule separately. In each review's evidence verify both
@@ -32,7 +39,7 @@ missing, while a fresh login can create another one.
 ## Verification
 
 - With a file already present, the simulated 1.5.18 refresh deleted it on
-  `6aeb489`. The same test preserved it on `e6bb863`, `58b7959` and this branch.
+  `cc98deb` and `6aeb489`. The same test preserved it on `e6bb863`, `58b7959` and this branch.
 - Before the change the fixture removed the newly created login file.
 - After the change the file survives and the temporary profile disappears.
 - Node 22, macOS, `node --test modules/cross-review/test/*.test.mjs`
