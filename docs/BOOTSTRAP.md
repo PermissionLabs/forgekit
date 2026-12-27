@@ -31,7 +31,63 @@ Before doing anything, confirm:
    If any exist, stop and ask the user how to proceed (`--force` overwrite,
    merge manually, or skip).
 
-## Preferred path: run the script
+## Offline install or update
+
+v0.1.0 is unreleased. Obtain the full lowercase SHA of a reviewed commit
+that includes the helper, independently of your checkout. Use a trusted
+local clone that already contains the commit. Bash, Git and standard
+Unix utilities suffice. Install jq to maintain existing resume defaults.
+
+1. Pause writers. Save the target's status, files and modes outside it,
+   including untracked files, `.gitignore` and ignored `.context/`. Note
+   absent paths. Use a new checkout directory separate from the target.
+2. Prepare a clean source offline. Stop if any command fails.
+
+```bash
+PIN='<reviewed 40-character SHA>'
+TARGET='/absolute/path/to/product'
+CLONE='/absolute/path/to/local/forgekit'
+TRIAL="$(mktemp -d)"
+SOURCE="$TRIAL/forgekit"
+git -C "$CLONE" worktree add --detach "$SOURCE" "$PIN"
+cd "$SOURCE"
+./scripts/install-pinned.sh "$PIN" bootstrap "$TARGET" --dry-run
+```
+
+3. Inspect the no-write preview. For an existing installation use `update`
+   in **both** commands. Review any proposed `--force` with a new preview.
+   Apply only after the preview succeeds.
+
+```bash
+./scripts/install-pinned.sh "$PIN" bootstrap "$TARGET"
+./scripts/check-harness-sync.sh "$TARGET"
+git -C "$TARGET" status --short
+git -C "$TARGET" diff
+```
+
+4. To undo, [restore changed files and modes from the backup](RELEASE_CANDIDATE.md#roll-back-a-trial),
+   including ignored task state. Remove only confirmed new files with no
+   later edits. Recheck against the baseline and the previous pin.
+
+5. After checking the result or restoring the backup, remove only the
+   temporary source created in step 2. Stop if Git reports local changes.
+   Keep the target and your backup.
+
+```bash
+cd "$CLONE" && git worktree remove "$SOURCE" && rmdir "$TRIAL"
+```
+
+The relative commands above run from the ForgeKit root. The pinned helper
+also accepts invocation by absolute path. It rejects a wrong HEAD, staged or
+working tree changes, untracked and ignored files (even local `.context/`),
+and installer or template bytes differing from Git. It loads the selected
+installer only after checking the source. Keep the source and target idle
+throughout. This assumes a trusted helper and Git environment. It cannot
+authenticate itself. Invalid syntax exits 2, source refusal exits 1, both
+without an update record. Otherwise installer options, output and exit
+status pass through unchanged.
+
+## Direct scripts from a local checkout
 
 If a local checkout of forgekit is available, run:
 
@@ -121,6 +177,34 @@ signal exits, missing or truncated results, unknown records and mismatches
 in exit code or path count as indeterminate. A file may have been replaced
 just before interruption. Inspect the target before retrying. See the
 [rollback checklist](RELEASE_CANDIDATE.md#roll-back-a-trial).
+
+### Workflow state in v2
+
+Use `--porcelain=v2` **instead of** `--porcelain`. The version becomes
+`forgekit-update-v2` and the header gains a sixth tab-separated field.
+All other fields, path lines, exit codes and signal rules stay the same.
+For example, a missing entrypoint was restored but the task could not
+be parsed. Sync still passed.
+
+```text
+forgekit-update-v2	apply	success	0	1	skipped_invalid
+changed	CLAUDE.md
+```
+
+| State field | Decision at `.context/workflow-state.json` |
+| --- | --- |
+| `not_reached` | Preflight or an earlier operation stopped the update before state maintenance. |
+| `would_seed` / `would_update` | Preview proposes creating the file / adding defaults. |
+| `seeded` / `updated` | The seed / defaults were committed to disk. The path appears once, even if a later operation failed. |
+| `unchanged` | The checked resume defaults needed no changes. |
+| `skipped_invalid` | jq rejected the JSON, document count or structure needed for the update. |
+| `skipped_no_jq` / `skipped_error` | jq was unavailable / reading the file or running jq failed. |
+| `write_failed` | State replacement failed before completion. Inspect earlier changes before retrying. |
+
+Only `seeded` and `updated` include the state path. Skips leave existing
+bytes intact and warn on stderr in both modes. A successful sync can include
+a skip. Check both fields, repair the cause and preview again. This checks
+resume defaults only. It does not validate the entire task schema.
 
 ## Existing repo update path
 

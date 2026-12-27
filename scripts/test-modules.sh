@@ -56,6 +56,7 @@ run "module shell syntax" syntax_check_each \
   "$ROOT/modules/host-adapters/codex-hook-adapter.sh" \
   "$ROOT/modules/host-adapters/test-codex-hook-adapter.sh" \
   "$ROOT/scripts/bootstrap.sh" \
+  "$ROOT/scripts/install-pinned.sh" \
   "$ROOT/scripts/check-harness-sync.sh" \
   "$ROOT/scripts/check-target-paths.sh" \
   "$ROOT/scripts/lib/install.sh" \

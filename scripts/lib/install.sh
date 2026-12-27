@@ -12,7 +12,10 @@ parse_install_args() {
     case "$arg" in
       --force) [ -z "$force" ] || return 1; force=--force ;;
       --dry-run) [ "$dry_run" = 0 ] || return 1; dry_run=1 ;;
-      --porcelain) [ "$installer" = update ] && [ "$porcelain" = 0 ] || return 1; porcelain=1 ;;
+      --porcelain|--porcelain=v2)
+        [ "$installer" = update ] && [ "$porcelain" = 0 ] || return 1
+        porcelain=1
+        if [ "$arg" = --porcelain=v2 ]; then porcelain=2; fi ;;
       -h|--*) return 1 ;;
       *) [ -z "$target" ] && [ -n "$arg" ] || return 1; target="$arg" ;;
     esac
@@ -24,7 +27,7 @@ parse_install_args() {
 changed_paths=()
 record_change() {
   local rel
-  if [ "${porcelain:-0}" != 1 ]; then return 0; fi
+  if [ "${porcelain:-0}" = 0 ]; then return 0; fi
   if [ "${#changed_paths[@]}" -gt 0 ]; then
     for rel in "${changed_paths[@]}"; do
       if [ "$rel" = "$1" ]; then return 0; fi
@@ -42,24 +45,28 @@ preview() {
 # Only the update helper maintains missing resume defaults. Never reformat
 # an otherwise unchanged file. An empty input or JSON stream is not a task.
 updated_state() {
-  jq -s '
-    if length != 1 or (.[0] | type) != "object" then error("invalid state") else . end
-    | .[0] as $old | $old
-    | def missing($v): if . == null then $v else . end;
+  # Keep input errors distinct from read/tool failures. Only an object is
+  # writable. The other two outputs are explicit decisions, never file data.
+  jq -nr '
+    def missing($v): if . == null then $v else . end;
     def append_missing($v): if index($v) then . else . + [$v] end;
-    .resume_protocol.read_this_file_on = (
-      (.resume_protocol.read_this_file_on | missing([]))
-      | if type == "array" then . else error("invalid resume events") end
-      | append_missing("task_start")
-      | append_missing("session_resume")
-      | append_missing("context_compaction")
-      | append_missing("phase_transition")
-      | append_missing("before_final_response")
-    )
-    | .resume_protocol.read_phase_refs |= missing("on_phase_entry_only")
-    | .resume_protocol.phase_refs_source |= missing("docs/PHASE_REFS.json")
-    | select(. != $old)
-  ' "$1" 2>/dev/null
+    def update:
+      if length != 1 or (.[0] | type) != "object" then error("invalid state") else . end
+      | .[0] as $old | $old
+      | .resume_protocol.read_this_file_on = (
+        (.resume_protocol.read_this_file_on | missing([]))
+        | if type == "array" then . else error("invalid resume events") end
+        | append_missing("task_start")
+        | append_missing("session_resume")
+        | append_missing("context_compaction")
+        | append_missing("phase_transition")
+        | append_missing("before_final_response")
+      )
+      | .resume_protocol.read_phase_refs |= missing("on_phase_entry_only")
+      | .resume_protocol.phase_refs_source |= missing("docs/PHASE_REFS.json")
+      | if . == $old then "complete" else . end;
+    try ([inputs] | update) catch "invalid"
+  ' 2>/dev/null < "$1"
 }
 
 install_state() {
@@ -67,8 +74,11 @@ install_state() {
   local file="$target/$rel"
   if [ ! -e "$file" ]; then
     preview "ADD: $rel (compact v2 seed)"
+    state_result=would_seed
     if [ "$dry_run" = 0 ]; then
+      state_result=write_failed
       safe_copy_file "${templates:?}/.context/workflow-state.compact.example.json" "$file"
+      state_result=seeded
       record_change "$rel"
       echo "copy: $rel"
     fi
@@ -78,19 +88,30 @@ install_state() {
   if [ "$1" = bootstrap ]; then
     preview "KEEP: $rel (existing task state)"
   elif ! command -v jq >/dev/null 2>&1; then
+    state_result=skipped_no_jq
     echo "warn: jq not found; leaving existing $rel unchanged" >&2
     preview "KEEP: $rel (jq unavailable)"
-  elif ! next="$(updated_state "$file")"; then
+  elif ! next="$(updated_state "$file")" ||
+       [[ "$next" != invalid && "$next" != complete && "$next" != '{'*'}' ]]; then
+    state_result=skipped_error
+    echo "warn: could not read $rel or run jq" >&2
+    preview "KEEP: $rel (read or jq failure)"
+  elif [ "$next" = invalid ]; then
+    state_result=skipped_invalid
     echo "warn: could not update $rel" >&2
     preview "KEEP: $rel (could not read resume protocol)"
-  elif [ -z "$next" ]; then
+  elif [ "$next" = complete ]; then
+    state_result=unchanged
     preview "KEEP: $rel (resume protocol complete)"
   elif [ "$dry_run" = 1 ]; then
+    state_result=would_update
     echo "CHANGE: $rel (add missing resume_protocol defaults)"
   else
+    state_result=write_failed
     make_sibling_tmp "$file"
     printf '%s\n' "$next" > "$FORGEKIT_TMP"
     commit_sibling_tmp "$file"
+    state_result=updated
     record_change "$rel"
     echo "update: $rel resume_protocol"
   fi

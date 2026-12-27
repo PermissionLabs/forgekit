@@ -35,19 +35,24 @@ status, and a private copy of affected files **outside** the target,
 including untracked files, modes, .gitignore and ignored .context state.
 Record which paths were absent. Keep backups out of logs and commits.
 
+Use the clean source and reviewed `PIN` from the
+[offline procedure](BOOTSTRAP.md#offline-install-or-update). Run these
+commands from that source. After verification, follow its cleanup step.
+
 ```bash
 target="$(mktemp -d)"
 git init -q "$target"
-scripts/bootstrap.sh "$target" --dry-run
-scripts/bootstrap.sh "$target"
+scripts/install-pinned.sh "$PIN" bootstrap "$target" --dry-run
+scripts/install-pinned.sh "$PIN" bootstrap "$target"
 scripts/check-harness-sync.sh "$target"
-scripts/update-harness.sh "$target" --dry-run --porcelain
-scripts/update-harness.sh "$target" --porcelain
+scripts/install-pinned.sh "$PIN" update "$target" --dry-run --porcelain=v2
+scripts/install-pinned.sh "$PIN" update "$target" --porcelain=v2
 git -C "$target" status --short
 ```
 
 Run each step only after checking the previous result. Expect clean sync
-and an update with no changed paths. For an existing install, skip bootstrap
+and an update with no changed paths and an `unchanged` state result with jq
+installed. Investigate skipped state maintenance separately. For an existing install, skip bootstrap
 and use the [update procedure](BOOTSTRAP.md#existing-repo-update-path).
 Earlier installs can report drift on `scripts/worktree-add.sh` because its
 messages changed to English. Inspect every conflict and preview with

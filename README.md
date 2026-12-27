@@ -57,17 +57,25 @@ only when entering that phase.
 
 ## Quick Start
 
-In your product repo, ask your agent:
+### Offline install from a reviewed commit
 
-> "Bootstrap ForgeKit into this repo. Follow `docs/BOOTSTRAP.md` from
-> &lt;path-or-url-to-forgekit&gt;."
-
-Or run the script directly from a local checkout of forgekit:
+v0.1.0 is unreleased. Get the full 40-character commit SHA from your
+reviewer. Use a clean, dedicated local ForgeKit checkout at that commit
+and a separate product repository. Back up the product, including ignored
+`.context/` files. From the ForgeKit root, replace both placeholders.
 
 ```bash
-./scripts/bootstrap.sh /path/to/product-repo --dry-run
-./scripts/bootstrap.sh /path/to/product-repo
+PIN='<reviewed lowercase SHA>'
+TARGET='/absolute/path/to/product'
+./scripts/install-pinned.sh "$PIN" bootstrap "$TARGET" --dry-run
+# Inspect the preview before applying.
+./scripts/install-pinned.sh "$PIN" bootstrap "$TARGET"
 ```
+
+For an existing install, use `update` in both commands. A wrong pin or
+dirty source stops the run before installation. See [offline setup and
+rollback](docs/BOOTSTRAP.md#offline-install-or-update) for checkout steps
+and restoring the backup.
 
 The script copies `AGENTS.md`, `CLAUDE.md`, `docs/`, seeds
 `.context/workflow-state.json`, copies `scripts/worktree-add.sh`, and adds
@@ -75,21 +83,14 @@ The script copies `AGENTS.md`, `CLAUDE.md`, `docs/`, seeds
 `--force`. Even with `--force`, bootstrap leaves existing
 `docs/PROJECT_CONTEXT.md` and `.context/workflow-state.json` untouched.
 
-For a repo that already uses ForgeKit, run the update helper from this checkout
-instead of bootstrapping from scratch:
-
-```bash
-./scripts/update-harness.sh /path/to/product-repo --dry-run
-./scripts/update-harness.sh /path/to/product-repo
-```
-
 If local changes conflict, review `--dry-run --force` before applying `--force`.
 The update helper preserves `docs/PROJECT_CONTEXT.md` and existing task state,
 adds `docs/PHASE_REFS.json`, and fills missing resume defaults when `jq`
 is available. Both scripts seed compact v2 only when the state file is absent.
 
-For automation, add [`--porcelain`](docs/BOOTSTRAP.md#update-results-for-automation)
-to distinguish preflight refusal, partial writes and final verification errors.
+For automation, [`--porcelain`](docs/BOOTSTRAP.md#update-results-for-automation)
+reports update outcomes and changed paths. Use `--porcelain=v2` to also
+detect skipped task maintenance, even when sync passes.
 See the [installation guide](docs/BOOTSTRAP.md) for manual steps and the
 [unreleased v0.1.0 candidate checklist](docs/RELEASE_CANDIDATE.md) for
 verification and rollback.

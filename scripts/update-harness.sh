@@ -6,10 +6,11 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/update-harness.sh <target-repo-path> [--force] [--dry-run] [--porcelain]
+usage: scripts/update-harness.sh <target-repo-path> [--force] [--dry-run] [--porcelain|--porcelain=v2]
 
 --dry-run previews the preflight and file actions without writing.
 --porcelain reserves stdout for a versioned result and changed paths.
+--porcelain=v2 also reports the workflow-state decision.
 See docs/BOOTSTRAP.md for the tab-separated format and exit codes.
 
 Updates ForgeKit-owned files in <target-repo-path> from this checkout's
@@ -50,6 +51,7 @@ fi
 # Reserve the original stdout for the final record, including early exits
 # under errexit. Never infer writes from preview text or the target Git diff.
 stage=preflight
+state_result=not_reached
 finish_update() {
   local rc="$?" mode=apply result=blocked
   forgekit_tmp_cleanup
@@ -61,12 +63,16 @@ finish_update() {
       if [ "${#changed_paths[@]}" -gt 0 ]; then result=partial; fi ;;
     verify) result=verification_failed; if [ "$rc" = 0 ]; then result=success; fi ;;
   esac
-  printf 'forgekit-update-v1\t%s\t%s\t%s\t%s\n' "$mode" "$result" "$rc" "${#changed_paths[@]}" >&3
+  if [ "$porcelain" = 2 ]; then
+    printf 'forgekit-update-v2\t%s\t%s\t%s\t%s\t%s\n' "$mode" "$result" "$rc" "${#changed_paths[@]}" "$state_result" >&3
+  else
+    printf 'forgekit-update-v1\t%s\t%s\t%s\t%s\n' "$mode" "$result" "$rc" "${#changed_paths[@]}" >&3
+  fi
   if [ "${#changed_paths[@]}" -gt 0 ]; then
     printf 'changed\t%s\n' "${changed_paths[@]}" >&3
   fi
 }
-if [ "$porcelain" = 1 ]; then
+if [ "$porcelain" != 0 ]; then
   exec 3>&1 1>&2
   trap finish_update EXIT
   # A signal can arrive between a rename and record_change. Only clean

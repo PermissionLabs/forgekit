@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -326,16 +326,19 @@ test("interrupted updates cannot report zero changes after a completed rename", 
     'kill -"$INTERRUPT" "$PPID"',
     "",
   ].join("\n"), { mode: 0o755 });
-  for (const [signal, code] of Object.entries({ HUP: 129, INT: 130, PIPE: 141, TERM: 143 })) {
-    rmSync(file);
-    const interrupted = spawnSync(update, [repo, "--porcelain"], {
-      encoding: "utf8",
-      env: { ...process.env, INTERRUPT: signal, PATH: dir + ":" + process.env.PATH },
-    });
-    expect(interrupted.status, interrupted.stderr).toBe(code);
-    expect(interrupted.stdout).toBe("");
-    expect(read(file)).toBe(read(join(root, "templates/AGENTS.md")));
-    expect(readdirSync(repo).some((name) => name.includes("forgekit-tmp"))).toBe(false);
+  const signals = { HUP: 129, INT: 130, PIPE: 141, TERM: 143 };
+  for (const flag of ["--porcelain", "--porcelain=v2"]) {
+    for (const [signal, code] of Object.entries(signals)) {
+      rmSync(file);
+      const interrupted = spawnSync(update, [repo, flag], {
+        encoding: "utf8",
+        env: { ...process.env, INTERRUPT: signal, PATH: dir + ":" + process.env.PATH },
+      });
+      expect(interrupted.status, interrupted.stderr).toBe(code);
+      expect(interrupted.stdout).toBe("");
+      expect(read(file)).toBe(read(join(root, "templates/AGENTS.md")));
+      expect(readdirSync(repo).some((name) => name.includes("forgekit-tmp"))).toBe(false);
+    }
   }
   result(repo, 0, "success", []);
 }, 60_000);
@@ -373,3 +376,181 @@ test("porcelain lists only committed paths on failure, retry and mode-only chang
   result(repo, 0, "success", [state]);
   expect(JSON.parse(read(join(repo, state))).task).toBe("keep this");
 }, 60_000);
+
+function v2(repo: string, code: number, outcome: string, decision: string, paths: string[],
+            flags: string[] = [], path = process.env.PATH) {
+  const mode = flags.includes("--dry-run") ? "preview" : "apply";
+  const before = mode === "preview" || outcome === "blocked" || outcome === "success" && !paths.length
+    ? snapshot() : null;
+  const { status, stdout, stderr } = spawnSync(update, [repo, "--porcelain=v2", ...flags], {
+    encoding: "utf8", env: { ...process.env, PATH: path },
+  });
+  expect(status, stderr).toBe(code);
+  expect(stdout).toBe([
+    ["forgekit-update-v2", mode, outcome, code, paths.length, decision].join("\t"),
+    ...paths.map((name) => "changed\t" + name),
+  ].join("\n") + "\n");
+  if (before) expect(snapshot()).toEqual(before);
+  return stderr;
+}
+
+test("v2 separates skipped state maintenance from clean sync and no-op", () => {
+  const repo = fixture();
+  run(0, "git", "init", "-q", repo);
+  run(0, bootstrap, repo);
+  const file = join(repo, state);
+  for (const flags of [["--porcelain"], ["--porcelain=v2"], ["--help"], ["--porcelain=v3"]]) {
+    const bad = spawnSync(update, [repo, "--porcelain=v2", ...flags], { encoding: "utf8" });
+    expect(bad.status).toBe(2);
+    expect(bad.stdout).toBe("");
+  }
+  unchanged(2, bootstrap, repo, "--porcelain=v2");
+  v2(repo, 0, "success", "unchanged", []);
+  for (const raw of ['{"private":"sentinel"', "", "{}{}", "[]", '{"resume_protocol":false}']) {
+    writeFileSync(file, raw);
+    result(repo, 0, "success", []);
+    expect(v2(repo, 0, "success", "skipped_invalid", [], ["--force"])).not.toContain("sentinel");
+  }
+  writeFileSync(file, "!\n" + "x".repeat(200_000));
+  v2(repo, 0, "preview", "skipped_invalid", [], ["--dry-run"]);
+  writeFileSync(file, '{"resume_protocol":false}');
+  rmSync(join(repo, "AGENTS.md"));
+  v2(repo, 0, "success", "skipped_invalid", ["AGENTS.md"]);
+  expect(read(file)).toBe('{"resume_protocol":false}');
+
+  // Run the entire CLI with no jq, then with a failing jq that emits data.
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  for (const cmd of "bash git dirname basename ls awk find sort head tail grep cmp diff tr wc cat readlink sed".split(" ")) {
+    symlinkSync(Bun.which(cmd)!, join(bin, cmd));
+  }
+  writeFileSync(file, '{"task":"private"}');
+  v2(repo, 0, "success", "skipped_no_jq", [], [], bin);
+  v2(repo, 0, "preview", "skipped_no_jq", [], ["--dry-run"], bin);
+  if (process.getuid?.() !== 0) {
+    chmodSync(file, 0);
+    try {
+      const call = spawnSync(update, [repo, "--porcelain=v2"], { encoding: "utf8" });
+      expect(call.status).toBe(0);
+      expect(call.stdout).toBe("forgekit-update-v2\tapply\tsuccess\t0\t0\tskipped_error\n");
+    } finally {
+      chmodSync(file, 0o600);
+    }
+  }
+  writeFileSync(join(bin, "jq"), "#!/bin/sh\necho '{}'\nexit 7\n", { mode: 0o755 });
+  v2(repo, 0, "success", "skipped_error", [], [], bin);
+  writeFileSync(join(bin, "jq"), "#!/bin/sh\necho complete\necho extra\n");
+  v2(repo, 0, "preview", "skipped_error", [], ["--dry-run"], bin);
+  expect(read(file)).toBe('{"task":"private"}');
+}, 120_000);
+
+test("v2 records only completed state writes across failure, verification and retry", () => {
+  const repo = fixture();
+  run(0, "git", "init", "-q", repo);
+  run(0, bootstrap, repo);
+  const file = join(repo, state);
+  rmSync(file);
+  const shim = join(dir, "mv");
+  const path = dir + ":" + process.env.PATH;
+  const fail = (name: string) => writeFileSync(shim,
+    '#!/bin/sh\ncase "$3" in */' + name + ') exit 1 ;; esac\nexec /bin/mv "$@"\n', { mode: 0o755 });
+  fail(state);
+  v2(repo, 0, "preview", "would_seed", [], ["--dry-run"]);
+  v2(repo, 1, "apply_failed", "write_failed", [], [], path);
+  expect(readdirSync(join(repo, ".context"))).toEqual([]);
+  v2(repo, 0, "success", "seeded", [state]);
+  writeFileSync(file, '{"task":"private"}');
+  chmodSync(file, 0o600);
+  writeFileSync(join(repo, "AGENTS.md"), "# Local\n");
+  v2(repo, 1, "blocked", "not_reached", []);
+  v2(repo, 1, "blocked", "not_reached", [], ["--dry-run"]);
+  fail("AGENTS.md");
+  v2(repo, 1, "apply_failed", "not_reached", [], ["--force"], path);
+  fail(state);
+  v2(repo, 1, "partial", "write_failed", ["AGENTS.md"], ["--force"], path);
+  expect(read(file)).toBe('{"task":"private"}');
+  expect(readdirSync(join(repo, ".context"))).toEqual(["workflow-state.json"]);
+  rmSync(join(repo, ".gitignore"));
+  fail(".gitignore");
+  v2(repo, 0, "preview", "would_update", [], ["--dry-run"]);
+  v2(repo, 1, "partial", "updated", [state], [], path);
+  expect(JSON.parse(read(file)).task).toBe("private");
+  expect(lstatSync(file).mode & 0o777).toBe(0o600);
+  const stale = join(repo, "docs/review-skills/old.md");
+  writeFileSync(stale, "local");
+  v2(repo, 1, "preview_failed", "unchanged", [], ["--dry-run"]);
+  v2(repo, 1, "verification_failed", "unchanged", [".gitignore"]);
+  rmSync(stale);
+  v2(repo, 0, "success", "unchanged", []);
+}, 120_000);
+
+test("offline pin rejects a mismatched or dirty checkout before loading installers", () => {
+  const repo = fixture();
+  const source = join(dir, "local forgekit");
+  run(0, "git", "init", "-q", repo);
+  run(0, "git", "init", "-q", source);
+  for (const name of ["scripts", "templates", ".gitignore"]) {
+    cpSync(join(root, name), join(source, name), { recursive: true });
+  }
+  const git = (...args: string[]) => run(0, "git", "-C", source, ...args);
+  git("add", ".");
+  git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+    "commit", "-qm", "reviewed fixture");
+  const sha = git("rev-parse", "HEAD").trim();
+  const pinned = (code: number, pin: string, action: string, ...args: string[]) => {
+    const before = code || args.includes("--dry-run") ? snapshot() : null;
+    const call = spawnSync(join(source, "scripts/install-pinned.sh"), [pin, action, repo, ...args], {
+      encoding: "utf8", cwd: dir,
+    });
+    expect(call.status, call.stderr).toBe(code);
+    if (before) expect(snapshot()).toEqual(before);
+    return call.stdout;
+  };
+  for (const pin of ["HEAD", sha.slice(0, 12), "x".repeat(40)]) pinned(2, pin, "bootstrap");
+  pinned(1, "0".repeat(40), "bootstrap", "--force");
+  expect(pinned(1, "0".repeat(40), "update", "--porcelain")).toBe("");
+  expect(pinned(2, "A".repeat(40), "update", "--porcelain=v2")).toBe("");
+  const detached = join(dir, "detached source");
+  git("worktree", "add", "-q", "--detach", detached, sha);
+  unchanged(0, join(detached, "scripts/install-pinned.sh"), sha, "bootstrap", repo, "--dry-run");
+  git("worktree", "remove", detached);
+  const workflow = join(source, "templates/docs/WORKFLOW.md");
+  const lower = join(source, "templates/docs/workflow.md");
+  renameSync(workflow, lower);
+  expect(pinned(1, sha, "update", "--porcelain=v2")).toBe("");
+  renameSync(lower, workflow);
+  const template = join(source, "templates/AGENTS.md");
+  git("update-index", "--assume-unchanged", "templates/AGENTS.md");
+  chmodSync(template, 0o755);
+  expect(pinned(1, sha, "update", "--porcelain=v2")).toBe("");
+  chmodSync(template, 0o644);
+  git("update-index", "--no-assume-unchanged", "templates/AGENTS.md");
+  const original = read(template);
+  writeFileSync(template, "edited");
+  pinned(1, sha, "bootstrap", "--dry-run");
+  pinned(1, sha, "bootstrap", "--force");
+  writeFileSync(template, original);
+  pinned(0, sha, "bootstrap", "--dry-run");
+  pinned(0, sha, "bootstrap");
+  rmSync(join(repo, "CLAUDE.md"));
+  const extra = join(source, "templates/docs/private.md");
+  writeFileSync(extra, "untracked");
+  pinned(1, sha, "update", "--force");
+  writeFileSync(join(source, ".git/info/exclude"), "private.md\n");
+  pinned(1, sha, "update", "--force");
+  rmSync(extra);
+  const installer = "scripts/update-harness.sh";
+  writeFileSync(join(source, installer), "#!/bin/sh\nexit 42\n");
+  pinned(1, sha, "update");
+  git("update-index", "--assume-unchanged", installer);
+  pinned(1, sha, "update");
+  git("update-index", "--no-assume-unchanged", installer);
+  git("add", installer);
+  pinned(1, sha, "update");
+  git("restore", "--staged", "--worktree", installer);
+  expect(pinned(0, sha, "update", "--dry-run", "--porcelain=v2"))
+    .toBe("forgekit-update-v2\tpreview\tpreview\t0\t0\tunchanged\n");
+  expect(pinned(0, sha, "update", "--porcelain"))
+    .toBe("forgekit-update-v1\tapply\tsuccess\t0\t1\nchanged\tCLAUDE.md\n");
+  expect(read(join(repo, "CLAUDE.md"))).toBe(read(join(source, "templates/CLAUDE.md")));
+}, 120_000);
