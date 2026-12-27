@@ -88,8 +88,11 @@ The update helper preserves `docs/PROJECT_CONTEXT.md` and existing task state,
 adds `docs/PHASE_REFS.json`, and fills missing resume defaults when `jq`
 is available. Both scripts seed compact v2 only when the state file is absent.
 
-See `docs/BOOTSTRAP.md` for the full procedure (used by agents and humans),
-including a manual fallback when the script can't run.
+For automation, add [`--porcelain`](docs/BOOTSTRAP.md#update-results-for-automation)
+to distinguish preflight refusal, partial writes and final verification errors.
+See the [installation guide](docs/BOOTSTRAP.md) for manual steps and the
+[unreleased v0.1.0 candidate checklist](docs/RELEASE_CANDIDATE.md) for
+verification and rollback.
 
 After bootstrap, fill in `docs/PROJECT_CONTEXT.md` (stack, commands, important
 paths, local rules, documentation map). For a non-trivial PR, create a task

@@ -31,7 +31,7 @@ if [ "$#" = 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
   usage
   exit 0
 fi
-if ! parse_install_args "$@"; then
+if ! parse_install_args bootstrap "$@"; then
   usage >&2
   exit 2
 fi

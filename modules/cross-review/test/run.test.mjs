@@ -13,6 +13,7 @@ import { SELF_TEST_KEYS } from "../lib/sandbox.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { policy: basePolicy } = loadPolicy(defaultPolicyPath());
+const originalCodexHome = process.env.CODEX_HOME;
 let tmp, repo, rev, policyPath, diffPath, briefPath, fakeCodex;
 // Fixture repo only: signing and hooks are disabled for its commits so a global commit.gpgsign setting cannot break the suite.
 const git = (...a) => execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-C", repo, ...a], { encoding: "utf8" }).trim();
@@ -23,6 +24,9 @@ const setFake = (env) => { for (const k of FAKE_KEYS) delete process.env[k]; Obj
 
 before(() => {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cross-review-test-")));
+  // Seatbelt must deny listing an existing directory. ENOENT in a fresh
+  // HOME proves nothing. Never inspect or populate the caller's .codex.
+  process.env.CODEX_HOME = fs.mkdtempSync(path.join(tmp, "codex-home-"));
   repo = path.join(tmp, "repo");
   fs.mkdirSync(path.join(repo, "src"), { recursive: true });
   execFileSync("git", ["init", "-q", repo]);
@@ -58,7 +62,12 @@ before(() => {
   briefPath = path.join(tmp, "brief.md");
   fs.writeFileSync(briefPath, "Review the change.\n");
 });
-after(() => { setFake({}); fs.rmSync(tmp, { recursive: true, force: true }); });
+after(() => {
+  if (originalCodexHome === undefined) delete process.env.CODEX_HOME;
+  else process.env.CODEX_HOME = originalCodexHome;
+  setFake({});
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
 
 // Generic codex tests run the same on every platform (X22): an explicit stand-in for the OS sandbox self-test.
 // The real Seatbelt path is exercised by the macOS-only tests below, which pass deps: {} (real self-test).
@@ -346,7 +355,8 @@ test("codex: model commands run under the generated OS sandbox profile, self-tes
   // X18/A52: runtime grants are exact package dirs or binary files, never a shared prefix or $HOME.
   assert.ok(sb.readRoots.includes(fakeCodex), sb.readRoots.join());
   assert.ok(!sb.readRoots.includes(path.dirname(fakeCodex)) && !sb.readRoots.includes(tmp));
-  assert.ok(!sb.readRoots.includes(os.homedir()));
+  assert.ok(!sb.readRoots.includes(fs.realpathSync(os.homedir())));
+  assert.ok(!sb.readRoots.includes(process.env.CODEX_HOME));
   assert.match(sb.deniedOps, /^not counted/);
   assert.match(sb.profile, /^default_permissions = "cross_review_[0-9a-f]{8}"/);
   assert.equal(sb.profileSha256.length, 64);

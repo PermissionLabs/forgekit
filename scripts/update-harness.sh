@@ -6,9 +6,11 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/update-harness.sh <target-repo-path> [--force] [--dry-run]
+usage: scripts/update-harness.sh <target-repo-path> [--force] [--dry-run] [--porcelain]
 
 --dry-run previews the preflight and file actions without writing.
+--porcelain reserves stdout for a versioned result and changed paths.
+See docs/BOOTSTRAP.md for the tab-separated format and exit codes.
 
 Updates ForgeKit-owned files in <target-repo-path> from this checkout's
 templates/. Refuses to change files when drift is present unless --force is
@@ -38,10 +40,46 @@ if [ "$#" = 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
   usage
   exit 0
 fi
-if ! parse_install_args "$@"; then
+if ! parse_install_args update "$@"; then
   usage >&2
   exit 2
 fi
+# shellcheck source=lib/repo-paths.sh
+. "$forgekit_root/scripts/lib/repo-paths.sh"
+
+# Reserve the original stdout for the final record, including early exits
+# under errexit. Never infer writes from preview text or the target Git diff.
+stage=preflight
+finish_update() {
+  local rc="$?" mode=apply result=blocked
+  forgekit_tmp_cleanup
+  if [ "$dry_run" = 1 ]; then mode=preview; fi
+  case "$stage" in
+    preview) result=preview_failed; if [ "$rc" = 0 ]; then result=preview; fi ;;
+    apply)
+      result=apply_failed
+      if [ "${#changed_paths[@]}" -gt 0 ]; then result=partial; fi ;;
+    verify) result=verification_failed; if [ "$rc" = 0 ]; then result=success; fi ;;
+  esac
+  printf 'forgekit-update-v1\t%s\t%s\t%s\t%s\n' "$mode" "$result" "$rc" "${#changed_paths[@]}" >&3
+  if [ "${#changed_paths[@]}" -gt 0 ]; then
+    printf 'changed\t%s\n' "${changed_paths[@]}" >&3
+  fi
+}
+if [ "$porcelain" = 1 ]; then
+  exec 3>&1 1>&2
+  trap finish_update EXIT
+  # A signal can arrive between a rename and record_change. Only clean
+  # up in that case. A complete-looking result could omit committed files.
+  trap 'trap forgekit_tmp_cleanup EXIT; exit 129' HUP
+  trap 'trap forgekit_tmp_cleanup EXIT; exit 130' INT
+  trap 'trap forgekit_tmp_cleanup EXIT; exit 141' PIPE
+  trap 'trap forgekit_tmp_cleanup EXIT; exit 143' TERM
+else
+  trap forgekit_tmp_cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+fi
+
 preview "DRY RUN: proposed actions only. Conflicts block all writes."
 
 if [ ! -d "$target" ]; then
@@ -56,15 +94,10 @@ if [ ! -d "$templates" ]; then
   exit 1
 fi
 
-# shellcheck source=lib/repo-paths.sh
-. "$forgekit_root/scripts/lib/repo-paths.sh"
 # shellcheck source=check-target-paths.sh
 . "$forgekit_root/scripts/check-target-paths.sh"
 # Refuses a symlinked target, also when spelled "link/" or "link/.".
 resolve_target_root "$target" || exit 1
-
-trap forgekit_tmp_cleanup EXIT
-trap 'exit 1' HUP INT TERM
 
 if [ "$(git -C "$target" rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
   echo "error: target is not a git repository: $target" >&2
@@ -162,6 +195,7 @@ update_file() {
   else
     safe_copy_file "$src" "$dst"
   fi
+  record_change "$rel"
   echo "copy: $rel$reason"
 }
 
@@ -310,6 +344,7 @@ if [ "$drift" -ne 0 ]; then
 fi
 
 if [ "$dry_run" = 0 ]; then
+  stage=apply
   pass=apply
   for rel in AGENTS.md CLAUDE.md; do
     update_file "$templates/$rel" "$rel" entrypoint
@@ -324,11 +359,13 @@ install_helper_mode
 install_state update
 install_gitignore
 if [ "$dry_run" = 1 ]; then
+  stage=preview
   "$forgekit_root/scripts/check-harness-sync.sh" "$target" --after-update
   exit 0
 fi
 
 echo ""
+stage=verify
 echo "Verifying harness sync..."
 if sync_out="$("$forgekit_root/scripts/check-harness-sync.sh" "$target" 2>&1)"; then
   printf '%s\n' "$sync_out"
