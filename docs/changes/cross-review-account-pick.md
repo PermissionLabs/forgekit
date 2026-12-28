@@ -55,3 +55,4 @@ Details: [module README, Accounts](../../modules/cross-review/README.md#accounts
 | r8 | `3c00099`..`b8e3281` | Codex, same model | `complete`, block. A4, X9, X10 verified. X11 (high): `--account-home` was normalized, which can name another login or, through a symlink, another directory. `fixed`: passed on exactly as written |
 | r9 | `3c00099`..`37e0e71` | Codex, same model | `complete`, pass, 0 findings; X11 verified |
 | r9 | `3c00099`..`37e0e71` | Antigravity `gemini-4-neon` high, by the same human decision | `complete`, fix, no required finding; A1 to A4 and X9 to X11 verified. A5 (low): for several Antigravity accounts `run --plan` suggested options that cannot help. A6 (low): the README named the one-enabled-account exception too narrowly. Both `fixed` |
+| r10 | `3c00099`..`6d9ce5a` | Codex, same model | `complete`, fix, no required finding; A5, A6 verified. X12 (low): the README's Codex example named a Claude account for `--account`. `fixed` |

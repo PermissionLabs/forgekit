@@ -39,7 +39,7 @@ node modules/cross-review/cross-review.mjs run --host codex --rev <sha> --diff p
   --dimensions correctness,security --scope @scope.txt --brief brief.md --out .context/reviews/r1/codex \
   [--context @refs.txt] [--checklist docs/review-skills/code-review.md --checklist docs/review-skills/security-review.md] \
   [--prior r0/codex/review.json --dispositions dispositions.json] [--id-start 9] \
-  [--plan plan.json [--account claudeAgent:3]]
+  [--plan plan.json [--account codex:2]]
 
 # 3. Merge the hosts' reviews into one deduplicated summary (run directories or their evidence.json).
 node modules/cross-review/cross-review.mjs merge --review .context/reviews/r1/codex \
