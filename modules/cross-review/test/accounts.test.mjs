@@ -214,6 +214,12 @@ test("callerAccount: names the caller's instance and warns only when several acc
   assert.equal(c.instanceId, "third");
   assert.match(c.warning, /^2 claude accounts are enabled/);
   assert.equal(callerAccount("claude", { home: m.home, env: {} }).instanceId, "claudeAgent");
+  // Named and recorded only by the exact value the child gets (X7).
+  for (const suffix of [" ", "/"]) {
+    const other = callerAccount("claude", { home: m.home, env: { CLAUDE_CONFIG_DIR: path.join(m.home, ".claude-third") + suffix } });
+    assert.equal(other.instanceId, undefined);
+    assert.equal(other.home, path.join(m.home, ".claude-third") + suffix);
+  }
   const one = machine({ claudeAgent: { driver: "claudeAgent" } });
   assert.equal(callerAccount("claude", { home: one.home, env: {} }).warning, undefined);
   assert.deepEqual(callerAccount("claude", { home: home(), env: {} }), { source: "caller", home: null });

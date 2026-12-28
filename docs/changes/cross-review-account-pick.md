@@ -36,7 +36,10 @@ Details: [module README, Accounts](../../modules/cross-review/README.md#accounts
 - `node --test modules/cross-review/test/*.test.mjs`: 202 tests, 201 pass, 0 fail, 1 skipped.
 - An end-to-end test starts `plan` and `run` with a fake `claude` that writes down its `CLAUDE_CONFIG_DIR`: unset for
   the first account although the caller's variable names the third, and the third's directory when that one is chosen.
-- Live runs: see Review Cycles.
+- Live, real T3 settings and usage, called with the third account's `CLAUDE_CONFIG_DIR`: the plan chose `claudeAgent:1`
+  (96% left; the second is disabled, the third had 1% left) and the real Claude review completed there with the variable
+  unset. The third account was checked only with the fake `claude`, which got that account's directory.
+- `bash scripts/test-modules.sh`: 15 passed, 0 failed.
 
 ## Review Cycles
 
@@ -44,3 +47,4 @@ Details: [module README, Accounts](../../modules/cross-review/README.md#accounts
 | --- | --- | --- | --- |
 | r1 | `3c00099`..`e6cc9ec` | Codex `gpt-6.1-sol` high (author Claude) | `complete`, block. X1 (high): one usage entry that contradicts the T3 settings still ran on the caller's login. X2 (high): an `unset` in the instance environment was ignored. X4 (med): settings order made a clear number ambiguous. X5 (low): `plan --out` did not create its folder. All `fixed`. X3 (high): T3 itself may have been started with `CLAUDE_CONFIG_DIR`. `accepted_with_reason`: the settings cannot show it, and refusing would stop the normal case of calling from the other account's session. The plan asks when the caller shows a sign of it, otherwise `account.note` and a run warning state the assumption; `--account-home` settles it |
 | r2 | `3c00099`..`e8538de` | Codex, same model | `complete`, block. X1, X2, X4, X5 verified. X3 not verified: the note was left out for a T3 session with the variable unset, which proves nothing. `fixed`: always noted; the assumption itself stays accepted. X6 (high): a directory from the instance environment was trimmed and normalized. `fixed`: passed exactly as T3 does |
+| r3 | `3c00099`..`d97d895` | Codex, same model | `complete`, fix. X3 verified. X6 verified for absolute values; for `~/` values Codex asks for no normalization, but T3 itself expands them with `path.join`, so the result is the same (comment added). X7 (med): a run without `--plan` named the caller's account after trimming its directory. `fixed`: exact comparison |
