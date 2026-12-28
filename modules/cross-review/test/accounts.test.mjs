@@ -255,6 +255,7 @@ test("Antigravity: one enabled account beside disabled ones runs on its T3 profi
   const two = planOf(ag(1), ag(2));
   assert.equal(two.hosts.antigravity.decision, "ask");
   assert.doesNotMatch(two.hosts.antigravity.reason, /account-home/);
+  for (const want of [null, "antigravity:1"]) assert.throws(() => accountFromPlan(two, "antigravity", want), (e) => /hosts\.antigravity\.runtime\.profile/.test(e.message) && !/--account/.test(e.message)); // A5
 });
 
 test("--account-home for an account that is not in the usage data is refused; a missing home is an ask (A3, A4)", () => {

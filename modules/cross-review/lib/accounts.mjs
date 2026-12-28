@@ -157,16 +157,18 @@ export function accountFromPlan(plan, host, want = null) {
   const all = Array.isArray(h.accounts) ? h.accounts : [];
   const names = all.filter((a) => a.decision !== "disabled").map((a) => a.instance).join(", ");
   let account = h.account;
+  // Naming an account or its home cannot help a host without per-account selection, so neither option is suggested.
+  const fixed = ACCOUNT_HOSTS[host] ? null : `run without --plan; its login is the T3 profile folder, named by hosts.${host}.runtime.profile in the policy when there are several`;
   if (want) {
     const a = all.find((x) => x.instance === want);
     if (!a) throw new Error(`--account ${want}: not in the plan (${names || "no accounts"})`);
     if (a.decision === "disabled") throw new Error(`--account ${want}: this account is disabled in T3`);
     account = a.account;
   }
-  if (!isObject(account)) throw new Error(`--plan chose no ${host} account (${h.reason}); ${names ? `pass --account with one of ${names}` : "run plan with --usage"}`);
+  if (!isObject(account)) throw new Error(`--plan chose no ${host} account (${h.reason}); ${!names ? "run plan with --usage" : fixed ?? `pass --account with one of ${names}`}`);
   if (account.source === "caller") return account;
   if (account.problem || !(account.home === null || (typeof account.home === "string" && path.isAbsolute(account.home))))
-    throw new Error(`location of ${host} account ${account.instance} is unknown: ${account.problem ?? "no home in the plan"}; run plan again with --account-home ${account.instance}=<dir>|default`);
+    throw new Error(`location of ${host} account ${account.instance} is unknown: ${account.problem ?? "no home in the plan"}; ${fixed ?? `run plan again with --account-home ${account.instance}=<dir>|default`}`);
   if (account.home !== null && !isDirectory(account.home)) throw new Error(`home of ${host} account ${account.instance} does not exist or cannot be read: ${account.home}`);
   return account;
 }
