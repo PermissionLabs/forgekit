@@ -118,7 +118,8 @@ export function resolveAccounts(host, entries, { explicit = {}, env = process.en
   entries.forEach((e, i) => {
     if (Object.hasOwn(explicit, e.instance)) {
       if (!spec) return put(e.instance, { problem: t3.problem });
-      return put(e.instance, { home: explicit[e.instance] === "default" ? null : path.resolve(expand(explicit[e.instance], home)), source: "--account-home" });
+      // Exact, like T3's own values: another spelling (a trailing slash, link/..) can be another login or directory.
+      return put(e.instance, { home: explicit[e.instance] === "default" ? null : expand(explicit[e.instance], home), source: "--account-home" });
     }
     if (mismatch) return put(e.instance, { problem: mismatch, ...(t3.absent ? { callerOnly: true } : {}) });
     const inst = t3.instances[i];

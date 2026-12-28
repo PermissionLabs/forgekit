@@ -206,7 +206,7 @@ data (count, disabled positions) or that changed after `usage.json` was saved (a
 save the usage again), several T3 installations without `T3CODE_HOME`, an instance with its own API key,
 `HOME` or T3-managed Codex home, or a directory that is gone or cannot be read. T3 numbers instances by display name
 (its own label when unset), then id, not by settings order. `--account-home <provider>:<n>=<abs dir>|default`
-answers it explicitly (Claude and Codex; an account that is not in the usage data is a usage error). The runner never moves on to another account.
+answers it explicitly and is passed on exactly as written (Claude and Codex; an account that is not in the usage data is a usage error). The runner never moves on to another account.
 Exceptions that keep the earlier verdict: one enabled account beside disabled ones whose place is uncertain still
 plans `use` (with a warning), and `run --plan` refuses it; a single usage entry on a machine without T3 settings
 plans and runs on the caller's login (`account.source: "caller"`), because there is no other account to confuse it with.

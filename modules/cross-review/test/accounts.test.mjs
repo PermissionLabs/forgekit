@@ -297,6 +297,19 @@ test("T3 settings changed after the usage was saved: a rename may have reordered
   assert.equal(cli(changed / 1000 + 5), "use");
 });
 
+test("--account-home is used exactly as written: no trailing slash or link/.. is resolved away (X11)", () => {
+  const m = machine({ claudeAgent: { driver: "claudeAgent" }, b: { driver: "claudeAgent", displayName: "Claude - b" } });
+  // link -> real/deep, so link/../login is real/login on disk but login when resolved as text.
+  for (const d of ["real/deep", "real/login", "login"]) fs.mkdirSync(path.join(m.home, d), { recursive: true });
+  fs.symlinkSync("real/deep", path.join(m.home, "link"));
+  for (const dir of [`${m.home}/login/`, `${m.home}/link/../login`]) {
+    const p = planForInstallation({ accountHomes: parseAccountHomes([`claudeAgent:1=${dir}`]), policy, author: "codex", dimensions: ["tests"], paths: ["a.ts"], usage: usage(ok(1, 0.9, 84), ok(2, 0.1, 84)) }, m.home, {});
+    const account = accountFromPlan(JSON.parse(JSON.stringify(p)), "claude");
+    assert.equal(account.home, dir);
+    assert.equal(claude.buildEnv({ PATH: "/bin", CLAUDE_CONFIG_DIR: "/srv/caller" }, [], account).CLAUDE_CONFIG_DIR, dir);
+  }
+});
+
 test("a home that cannot be looked up concerns only its own account (X10)", () => {
   const d = { driver: "claudeAgent" };
   const m = machine({ claudeAgent: d, x: { ...d, displayName: "Claude - x", enabled: false, config: { homePath: "~/loop/in" } } });
