@@ -105,6 +105,7 @@ test("the chosen account's location is unknown -> ask with the reason, never the
 
 test("T3 settings: disabled flags and homes map to <provider>:<n>; the default account keeps the variable unset", () => {
   const m = machine(THREE);
+  m.env.T3CODE_THREAD_ID = "t"; // a T3 session with the variable unset proves the default login (no note)
   const r = resolveAccounts("claude", entries(false, true, false), m);
   assert.deepEqual(r["claudeAgent:1"], { instance: "claudeAgent:1", instanceId: "claudeAgent", home: null, source: "t3-settings" });
   assert.deepEqual(r["claudeAgent:3"], { instance: "claudeAgent:3", instanceId: "third", home: path.join(m.home, ".claude-third"), source: "t3-settings" });
@@ -117,6 +118,27 @@ test("T3 settings: disabled flags and homes map to <provider>:<n>; the default a
   assert.equal(resolveAccounts("codex", [{ instance: "codex:1" }, { instance: "codex:2" }], c)["codex:2"].home, "/srv/codex2");
 });
 
+test("T3 numbering: display name (the driver label when unset), then id; never settings order", () => {
+  const dir = (n) => ({ homePath: `/srv/${n}` });
+  const ids = (instances) => Object.values(resolveAccounts("claude", entries(false, false, false), machine(instances))).map((a) => a.instanceId);
+  const d = { driver: "claudeAgent" };
+  assert.deepEqual(ids({ z: { ...d, displayName: "Claude - z", config: dir("z") }, m: { ...d, displayName: "Claude - m", config: dir("m") }, claudeAgent: d }), ["claudeAgent", "m", "z"]);
+  assert.deepEqual(ids({ claudeAgent: d, a: { ...d, displayName: "Alpha", config: dir("a") }, b: { ...d, config: dir("b") } }), ["a", "b", "claudeAgent"]);
+});
+
+test("T3 environment lists: applied in order, a later unset undoes the value; an unproven default login is noted", () => {
+  const set = { name: "CLAUDE_CONFIG_DIR", value: "/srv/x" };
+  const one = (environment, env = {}) => { const m = machine({ claudeAgent: { driver: "claudeAgent", environment } }); return resolveAccounts("claude", entries(false), { home: m.home, env })["claudeAgent:1"]; };
+  assert.equal(one([set]).home, "/srv/x");
+  for (const u of [{ name: "CLAUDE_CONFIG_DIR", unset: "exact" }, { name: "CLAUDE_", unset: "prefix" }]) {
+    assert.equal(one([set, u]).home, null);
+    assert.equal(one([set, u]).note, undefined);
+    assert.equal(one([u, set]).home, "/srv/x");
+  }
+  assert.match(one([]).note, /taken as the default login/);
+  assert.equal(one([], { T3CODE_THREAD_ID: "t" }).note, undefined);
+});
+
 test("T3 settings that do not clearly identify the account are a problem, never a guess", () => {
   const first = (instances, flags = [false, false], over = {}) => { const m = machine(instances); return resolveAccounts("claude", entries(...flags), { ...m, env: { ...m.env, ...over } })["claudeAgent:1"].problem; };
   const a = { driver: "claudeAgent" };
@@ -124,10 +146,10 @@ test("T3 settings that do not clearly identify the account are a problem, never 
   assert.equal(first({ claudeAgent: a, b: b() }), undefined);
   assert.match(first({ claudeAgent: a, b: b() }, [false, false, false]), /do not match the usage data/);
   assert.match(first({ claudeAgent: a, b: b() }, [false, true]), /do not match the usage data/);
-  assert.match(first({ b: b(), claudeAgent: a }), /cannot tell which T3 instance/);
   assert.match(first({ claudeAgent: { ...a, environment: [{ name: "ANTHROPIC_API_KEY", value: "secret-value" }] }, b: b() }), /^instance claudeAgent sets ANTHROPIC_API_KEY in its own environment$/);
   assert.match(first({ claudeAgent: { ...a, environment: [{ name: "CLAUDE_CONFIG_DIR", value: "secret-value", sensitive: true }] }, b: b() }), /cannot be read/);
   assert.equal(first({ claudeAgent: { ...a, environment: [{ name: "ANTHROPIC_API_KEY", unset: "exact", value: "" }] }, b: b() }), undefined);
+  assert.match(first({ claudeAgent: a, b: b() }, [false]), /do not match the usage data/);
   assert.match(first({ claudeAgent: a, b: b() }, [false, false], { CLAUDE_CONFIG_DIR: "/elsewhere" }), /directory of no T3 instance/);
   assert.equal(first({ claudeAgent: a, b: b() }, [false, false], { CLAUDE_CONFIG_DIR: "/srv/b" }), undefined);
   const h = home();
@@ -198,6 +220,12 @@ test("planForInstallation: a lone account without T3 settings still plans and ru
   assert.equal(p.hosts.claude.decision, "use");
   assert.equal(p.hosts.claude.account.source, "caller");
   assert.deepEqual(accountFromPlan(p, "claude"), p.hosts.claude.account);
+  // But one usage entry against settings with two instances is a contradiction, not a reason to use the caller's login (X1).
+  const m = machine({ claudeAgent: { driver: "claudeAgent" }, b: { driver: "claudeAgent", config: { homePath: "/srv/b" } } });
+  const q = planForInstallation({ policy, author: "codex", dimensions: ["tests"], paths: ["a.ts"], usage: usage(ok(1, 0.9, 84)) }, m.home, { CLAUDE_CONFIG_DIR: "/srv/b" });
+  assert.equal(q.hosts.claude.decision, "use");
+  assert.match(q.warnings.join(), /do not match the usage data/);
+  assert.throws(() => accountFromPlan(q, "claude"), /location of claude account claudeAgent:1 is unknown/);
 });
 
 test("end to end: plan picks the account with room and run gives the child exactly that login (both accounts)", () => {
@@ -225,7 +253,7 @@ test("end to end: plan picks the account with room and run gives the child exact
   const cli = (caller, ...args) => spawnSync(process.execPath, [path.join(HERE, "..", "cross-review.mjs"), ...args, "--policy", policyFile, "--dimensions", "tests"],
     { cwd: m.home, encoding: "utf8", env: { ...env, CLAUDE_CONFIG_DIR: caller } });
   const planWith = (name, u) => {
-    const file = path.join(m.home, name);
+    const file = path.join(m.home, "plans", "new", name); // a missing parent directory is created
     const r = cli(third, "plan", "--author", "codex", "--paths-from", diff, "--usage", f(`usage-${name}`, JSON.stringify(u)), "--out", file);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     return file;

@@ -92,8 +92,9 @@ function pickAccount(policy, host, accounts) {
   if (enabled.length === 1) {
     const [a] = enabled;
     let account = a.account;
-    // The only instance T3 knows: with no location for it, the caller's login is the only candidate (as before).
-    if (account?.problem && accounts.length === 1) account = { instance: a.instance, source: "caller", note: account.problem };
+    // One entry and no T3 accounts to look up (no settings here, or Antigravity): the caller's login, as before. A T3
+    // that is there but contradicts the entry stays a problem: run --plan must not guess.
+    if (account?.callerOnly && accounts.length === 1) account = { instance: a.instance, source: "caller", note: account.problem };
     return { ...strip(a), ...(account ? { account } : {}), accounts };
   }
   const line = (a) => (a.decision === "disabled" ? `${a.instance} disabled` : `${a.instance} ${a.decision} (${a.reason})`);

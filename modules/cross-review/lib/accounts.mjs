@@ -25,11 +25,12 @@ export function t3SettingsFile(env = process.env, home = os.homedir()) {
   const at = (root) => path.join(root, "userdata", "settings.json");
   if (env.T3CODE_HOME?.trim()) {
     const file = at(path.resolve(expand(env.T3CODE_HOME.trim(), home)));
-    return fs.existsSync(file) ? { file } : { problem: `no T3 settings at ${file} (T3CODE_HOME)` };
+    return fs.existsSync(file) ? { file } : { absent: true, problem: `no T3 settings at ${file} (T3CODE_HOME)` };
   }
   const found = [".t3", ".t3-custom"].map((d) => at(path.join(home, d))).filter((f) => fs.existsSync(f));
   if (found.length === 1) return { file: found[0] };
-  return { problem: found.length ? `several T3 installations (${found.join(", ")}); set T3CODE_HOME to the one the usage data came from` : "no T3 settings file on this machine" };
+  if (!found.length) return { absent: true, problem: "no T3 settings file on this machine" };
+  return { problem: `several T3 installations (${found.join(", ")}); set T3CODE_HOME to the one the usage data came from` };
 }
 
 /** Configured instances of one T3 driver, in settings order, reduced to the fields used here: { instances } or { problem }. */
@@ -58,44 +59,50 @@ export function t3Instances(host, { env = process.env, home = os.homedir() } = {
 /** Where one instance's login lives: { dir } (null: the variable stays unset) or { problem }. */
 function instanceHome(spec, id, v, home) {
   const config = isObject(v.config) ? v.config : {};
-  const overrides = (Array.isArray(v.environment) ? v.environment : []).filter((e) => typeof e?.name === "string" && e.unset === undefined);
-  const other = overrides.find((e) => e.name === "HOME" || spec.credentials.test(e.name));
-  if (other) return { problem: `instance ${id} sets ${other.name} in its own environment` };
+  // T3 applies the list in order; a later unset (one name, or every name with a prefix) undoes an earlier value.
+  const own = new Map();
+  let cleared = false; // the login variable is removed whatever T3 itself inherited
+  for (const e of Array.isArray(v.environment) ? v.environment : []) {
+    if (typeof e?.name !== "string") continue;
+    if (e.unset === undefined) { own.set(e.name, e); continue; }
+    const hit = (name) => (e.unset === "prefix" ? name.startsWith(e.name) : name === e.name);
+    for (const name of [...own.keys()]) if (hit(name)) own.delete(name);
+    if (hit(spec.env)) cleared = true;
+  }
+  const other = [...own.keys()].find((name) => name === "HOME" || spec.credentials.test(name));
+  if (other) return { problem: `instance ${id} sets ${other} in its own environment` };
   if (spec.driver === "codex" && ((typeof config.shadowHomePath === "string" && config.shadowHomePath.trim()) || (config.setupMode === "managed" && id !== spec.driver)))
     return { problem: `instance ${id} uses a T3-managed Codex home` };
   // Not real-pathed: Claude Code derives the macOS keychain entry from the exact CLAUDE_CONFIG_DIR string, so it must
   // be the string T3 passes. For the same reason an unset home stays unset: ~/.claude spelled out is another login.
   if (typeof config.homePath === "string" && config.homePath.trim()) return absolute(expand(config.homePath.trim(), home), id);
-  const own = overrides.findLast((e) => e.name === spec.env);
-  if (!own) return { dir: null };
-  if (own.sensitive === true || typeof own.value !== "string" || !own.value.trim()) return { problem: `instance ${id} sets ${spec.env} to a value that cannot be read from the settings` };
-  return absolute(expand(own.value.trim(), home), id);
+  const e = own.get(spec.env);
+  if (!e) return { dir: null, inherited: !cleared };
+  if (e.sensitive === true || typeof e.value !== "string" || !e.value.trim()) return { problem: `instance ${id} sets ${spec.env} to a value that cannot be read from the settings` };
+  return absolute(expand(e.value.trim(), home), id);
 }
 const absolute = (p, id) => (path.isAbsolute(p) ? { dir: path.resolve(p) } : { problem: `instance ${id} has a home path that is not absolute` });
 
-// T3 numbers the instances of a driver by display name, then id (not by settings order, although the tool calls it
-// the "nth configured instance"). An instance without a display name sorts as "" or as the driver's own label.
+// T3 numbers the instances of a driver by display name (the driver's own label when none is set), then by id; not by
+// settings order, although the tool calls it the "nth configured instance". Read from the T3 app on 2026-12-28.
 const byName = (label) => (a, b) => (a.displayName || label).localeCompare(b.displayName || label) || a.id.localeCompare(b.id);
 
 /**
  * Where the login of each usage entry lives. entries: every provider_usage_limits entry of this host's provider, as
  * [{ instance, disabled }] in payload order. explicit: { "<provider>:<n>": "<dir>" | "default" } from --account-home.
- * Returns { <instance>: { instance, instanceId?, home, source } | { instance, problem } }; home null = variable unset.
- * The numbering is an app detail, so a mapping is used only when the settings match the usage data (same count, same
- * disabled positions) and every ordering that matches them puts the same instance at that position.
+ * Returns { <instance>: { instance, instanceId?, home, source, note? } | { instance, problem } }; home null = variable
+ * unset. The mapping is used only when the settings match the usage data (same count, same disabled positions).
+ * callerOnly: true marks a host or machine without T3 accounts, where the caller's login is the only one there is.
  */
 export function resolveAccounts(host, entries, { explicit = {}, env = process.env, home = os.homedir() } = {}) {
   const out = {};
   const spec = ACCOUNT_HOSTS[host];
   const put = (instance, v) => { out[instance] = { instance, ...v }; };
-  const t3 = !spec ? { problem: `${host} has no per-account selection; its login is chosen by hosts.${host}.runtime in the policy` } : t3Instances(host, { env, home });
-  let orders = [];
+  const t3 = !spec ? { absent: true, problem: `${host} has no per-account selection; its login is chosen by hosts.${host}.runtime in the policy` } : t3Instances(host, { env, home });
   let mismatch = t3.problem ?? null;
   if (!mismatch) {
-    const list = t3.instances;
-    orders = [[...list].sort(byName("")), [...list].sort(byName(spec.label)), list]
-      .filter((o) => o.length === entries.length && o.every((x, i) => x.enabled === !entries[i].disabled));
-    if (!orders.length) mismatch = `the T3 settings (${list.length} ${spec.driver} instance(s), ${list.filter((x) => x.enabled).length} enabled) do not match the usage data (${entries.length}, ${entries.filter((e) => !e.disabled).length} enabled); was it saved on another machine?`;
+    const list = t3.instances.sort(byName(spec.label));
+    if (list.length !== entries.length || list.some((x, i) => x.enabled !== !entries[i].disabled)) mismatch = `the T3 settings (${list.length} ${spec.driver} instance(s), ${list.filter((x) => x.enabled).length} enabled) do not match the usage data (${entries.length}, ${entries.filter((e) => !e.disabled).length} enabled); was it saved on another machine?`;
   }
   const callerDir = spec && env[spec.env]?.trim() ? path.resolve(env[spec.env].trim()) : null;
   entries.forEach((e, i) => {
@@ -103,15 +110,15 @@ export function resolveAccounts(host, entries, { explicit = {}, env = process.en
       if (!spec) return put(e.instance, { problem: t3.problem });
       return put(e.instance, { home: explicit[e.instance] === "default" ? null : path.resolve(expand(explicit[e.instance], home)), source: "--account-home" });
     }
-    if (mismatch) return put(e.instance, { problem: mismatch });
-    const at = orders.map((o) => o[i]);
-    if (at.some((x) => x.id !== at[0].id)) return put(e.instance, { problem: `cannot tell which T3 instance is ${e.instance} (${[...new Set(at.map((x) => x.id))].join(" or ")})` });
-    const inst = at[0];
+    if (mismatch) return put(e.instance, { problem: mismatch, ...(t3.absent ? { callerOnly: true } : {}) });
+    const inst = t3.instances[i];
     if (inst.problem) return put(e.instance, { instanceId: inst.id, problem: inst.problem });
     // An instance without a home inherits T3's own environment. A caller home that belongs to no instance may be just that.
-    if (inst.dir === null && callerDir && !t3.instances.some((x) => x.dir === callerDir))
+    if (inst.inherited && callerDir && !t3.instances.some((x) => x.dir === callerDir))
       return put(e.instance, { instanceId: inst.id, problem: `instance ${inst.id} has no home path and ${spec.env} is set here to a directory of no T3 instance, so its login may be there or at the default` });
-    put(e.instance, { instanceId: inst.id, home: inst.dir, source: "t3-settings" });
+    // A T3 session that has the variable unset shows that T3 itself has none. Elsewhere it is an assumption, so say so.
+    const note = inst.inherited && !(env.T3CODE_THREAD_ID && !callerDir) ? `${inst.id} has no home path in T3: taken as the default login (${spec.env} unset). If T3 itself was started with ${spec.env}, pass plan --account-home ${e.instance}=<dir>` : null;
+    put(e.instance, { instanceId: inst.id, home: inst.dir, source: "t3-settings", ...(note ? { note } : {}) });
   });
   return out;
 }

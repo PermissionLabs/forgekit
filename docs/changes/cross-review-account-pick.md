@@ -20,8 +20,8 @@ Details: [module README, Accounts](../../modules/cross-review/README.md#accounts
 
 ## Facts checked (2026-12-28, macOS, Claude Code 2.1.358)
 
-- T3 (desktop build read on this Mac) numbers a driver's instances by display name, then instance id, not in settings
-  order.
+- T3 (desktop build read on this Mac) numbers a driver's instances by display name ("Claude" when unset), then
+  instance id, not in settings order.
 - T3 sets `CLAUDE_CONFIG_DIR` only for an instance with a home path. `claude auth status` finds the default login only
   while the variable is unset; with `CLAUDE_CONFIG_DIR=~/.claude` it is signed out.
 
@@ -33,7 +33,7 @@ Details: [module README, Accounts](../../modules/cross-review/README.md#accounts
 
 ## Verification
 
-- `node --test modules/cross-review/test/*.test.mjs`: 200 tests, 199 pass, 0 fail, 1 skipped.
+- `node --test modules/cross-review/test/*.test.mjs`: 202 tests, 201 pass, 0 fail, 1 skipped.
 - An end-to-end test starts `plan` and `run` with a fake `claude` that writes down its `CLAUDE_CONFIG_DIR`: unset for
   the first account although the caller's variable names the third, and the third's directory when that one is chosen.
 - Live runs: see Review Cycles.
@@ -42,3 +42,4 @@ Details: [module README, Accounts](../../modules/cross-review/README.md#accounts
 
 | Cycle | Range | Reviewers | Result |
 | --- | --- | --- | --- |
+| r1 | `3c00099`..`e6cc9ec` | Codex `gpt-6.1-sol` high (author Claude) | `complete`, block. X1 (high): one usage entry that contradicts the T3 settings still ran on the caller's login. X2 (high): an `unset` in the instance environment was ignored. X4 (med): settings order made a clear number ambiguous. X5 (low): `plan --out` did not create its folder. All `fixed`. X3 (high): T3 itself may have been started with `CLAUDE_CONFIG_DIR`. `accepted_with_reason`: the settings cannot show it, and refusing would stop the normal case of calling from the other account's session. The plan asks when the caller shows a sign of it, otherwise `account.note` and a run warning state the assumption; `--account-home` settles it |

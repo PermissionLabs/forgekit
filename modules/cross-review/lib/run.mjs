@@ -145,6 +145,7 @@ async function reviewWithInput({ opts, adapter, pin, prefix, policyPath, prior, 
   if (input.diffFilesNotInScope.length) warnings.push(`diff files not in scope: ${input.diffFilesNotInScope.join(", ")}`);
   const { warning: accountWarning, ...accountRecord } = account;
   if (accountWarning) warnings.push(accountWarning);
+  if (account.note && account.source !== "caller") warnings.push(`account: ${account.note}`);
   const uniq = [...new Set(reasons)];
   const status = res.review && uniq.length === 0 ? "complete" : "incomplete";
 
