@@ -96,18 +96,20 @@ function pickAccount(policy, host, accounts) {
     if (account?.problem && accounts.length === 1) account = { instance: a.instance, source: "caller", note: account.problem };
     return { ...strip(a), ...(account ? { account } : {}), accounts };
   }
-  const line = (a) => `${a.instance} ${a.decision} (${a.reason})`;
-  const usable = enabled.filter((a) => a.decision === "use").sort(moreRoom(policy.pace?.nearly_empty_below ?? 0.05));
-  if (!usable.length) return { decision: enabled.some((a) => a.decision === "ask") ? "ask" : "skip", reason: `no usable account: ${enabled.map(line).join("; ")}`, accounts };
-  const [best] = usable;
-  const others = accounts.filter((a) => a !== best).map((a) => (a.decision === "disabled" ? `${a.instance} disabled` : line(a))).join("; ");
-  const why = `${best.instance} has the most room (${best.reason}, ${Math.round(roomOf(best).remaining * 100)}% left); others: ${others}`;
-  if (!best.account || best.account.problem)
-    return { ...strip(best), decision: "ask", reason: `${why}; but its location is unknown: ${best.account?.problem ?? "not looked up"}${ACCOUNT_HOSTS[host] ? ` (plan --account-home ${best.instance}=<dir>|default)` : ""}`, accounts };
-  return { ...strip(best), reason: why, account: best.account, accounts };
+  const line = (a) => (a.decision === "disabled" ? `${a.instance} disabled` : `${a.instance} ${a.decision} (${a.reason})`);
+  const usable = enabled.filter((a) => a.decision === "use");
+  // None usable: an unread account makes it an ask. When every one is a skip, the one with the most room stands for the
+  // host, so a human who answers "run anyway" gets that account.
+  if (!usable.length && enabled.some((a) => a.decision === "ask")) return { decision: "ask", reason: `no usable account: ${enabled.map(line).join("; ")}`, accounts };
+  const [best] = (usable.length ? usable : enabled).toSorted(moreRoom(policy.pace?.nearly_empty_below ?? 0.05));
+  const others = accounts.filter((a) => a !== best).map(line).join("; ");
+  const reason = `${best.reason} (${best.instance}, most room: ${Math.round(roomOf(best).remaining * 100)}% left); others: ${others}`;
+  if (usable.length && (!best.account || best.account.problem))
+    return { ...strip(best), decision: "ask", reason: `${reason}; location of ${best.instance} is unknown: ${best.account?.problem ?? "not looked up"}${ACCOUNT_HOSTS[host] ? ` (plan --account-home ${best.instance}=<dir>|default)` : ""}`, accounts };
+  return { ...strip(best), reason, ...(best.account ? { account: best.account } : {}), accounts };
 }
 
-// Room of a usable account: its worst configured window, as pace and as plain remaining share. Unlike the verdict, a
+// Room of an account whose usage was read: its worst configured window, as pace and as plain remaining share. Unlike the verdict, a
 // window that resets soon is paced too: what is left there is lost at the reset, so it is the one to spend first.
 const roomOf = (a) => ({ pace: Math.min(...a.windows.map((w) => w.remainingFraction / w.remainingTimeFraction)), remaining: Math.min(...a.windows.map((w) => w.remainingFraction)) });
 /** Most room first; an almost empty account (it may run out during the review) goes after every other one. */

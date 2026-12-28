@@ -49,7 +49,7 @@ test("the reported case: 96% left until today and 1% left for days -> the first 
   const r = pace(usage(ok(1, 0.96, 4.3), off(2), ok(3, 0.01, 93)));
   assert.equal(r.decision, "use");
   assert.equal(r.account.instance, "claudeAgent:1");
-  assert.match(r.reason, /^claudeAgent:1 has the most room \(pace [\d.]+ >= 1, 96% left\); others: claudeAgent:2 disabled; claudeAgent:3 skip \(pace 0\.02 < 0\.6\)$/);
+  assert.match(r.reason, /^pace [\d.]+ >= 1 \(claudeAgent:1, most room: 96% left\); others: claudeAgent:2 disabled; claudeAgent:3 skip \(pace 0\.02 < 0\.6\)$/);
   assert.deepEqual(r.accounts.map((a) => [a.instance, a.decision]), [["claudeAgent:1", "use"], ["claudeAgent:2", "disabled"], ["claudeAgent:3", "skip"]]);
 });
 
@@ -74,7 +74,11 @@ test("an account whose usage cannot be read does not stop the others; without a 
   assert.equal(none.decision, "ask");
   assert.equal(none.account, undefined);
   assert.match(none.reason, /no usable account: claudeAgent:1 ask .*claudeAgent:2 skip/);
-  assert.equal(pace(usage(ok(1, 0.1, 84), ok(2, 0.05, 84))).decision, "skip");
+  // Every account over pace: a skip that names the best one, so "run anyway" has an account.
+  const over = pace(usage(ok(1, 0.1, 84), ok(2, 0.2, 84), off(3)));
+  assert.equal(over.decision, "skip");
+  assert.equal(over.account.instance, "claudeAgent:2");
+  assert.match(over.reason, /^pace 0\.40 < 0\.6 \(claudeAgent:2, most room: 20% left\); others: claudeAgent:1 skip .*claudeAgent:3 disabled$/);
 });
 
 test("most room: higher pace first, more left on a tie, quota about to reset first, almost empty accounts last", () => {
@@ -96,7 +100,7 @@ test("the chosen account's location is unknown -> ask with the reason, never the
   const r = pace(usage(ok(1, 0.9, 84), ok(2, 0.8, 84)), "high", nowhere);
   assert.equal(r.decision, "ask");
   assert.equal(r.account, undefined);
-  assert.match(r.reason, /claudeAgent:1 has the most room.*location is unknown: no T3 settings \(plan --account-home claudeAgent:1=/);
+  assert.match(r.reason, /claudeAgent:1, most room.*location of claudeAgent:1 is unknown: no T3 settings \(plan --account-home claudeAgent:1=/);
 });
 
 test("T3 settings: disabled flags and homes map to <provider>:<n>; the default account keeps the variable unset", () => {

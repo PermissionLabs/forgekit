@@ -18,7 +18,7 @@ import { defaultPolicyPath, HOSTS, loadPolicy } from "./lib/policy.mjs";
 import { pathsFromDiffText, planForInstallation } from "./lib/plan.mjs";
 import { readList, realish, sha256 } from "./lib/inputs.mjs";
 import { runReview, summarize } from "./lib/run.mjs";
-import { accountFromPlan, callerAccount, parseAccountHomes } from "./lib/accounts.mjs";
+import { accountFromPlan, parseAccountHomes } from "./lib/accounts.mjs";
 import { loadReviewEntry, mergeReviews } from "./lib/merge.mjs";
 
 // Flags per command: value flags, repeatable value flags, boolean flags. Anything else is a usage error.
@@ -138,7 +138,7 @@ export async function main(argv = process.argv.slice(2)) {
     const dimensions = dims.length ? dims : policy.default_dimensions;
     if (!dimensions?.length) throw new Error("no --dimensions and the policy has no default_dimensions");
     if (o.account && !o.plan) throw new Error("--account needs --plan (the plan says where each account lives)");
-    let account = callerAccount(host);
+    let account; // unset: the caller's own login
     if (o.plan) {
       const text = fs.readFileSync(o.plan, "utf8");
       let saved;

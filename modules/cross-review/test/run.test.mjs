@@ -14,6 +14,7 @@ import { SELF_TEST_KEYS } from "../lib/sandbox.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { policy: basePolicy } = loadPolicy(defaultPolicyPath());
 const originalCodexHome = process.env.CODEX_HOME;
+const originalT3Home = process.env.T3CODE_HOME;
 let tmp, repo, rev, policyPath, diffPath, briefPath, fakeCodex;
 // Fixture repo only: signing and hooks are disabled for its commits so a global commit.gpgsign setting cannot break the suite.
 const git = (...a) => execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-C", repo, ...a], { encoding: "utf8" }).trim();
@@ -27,6 +28,7 @@ before(() => {
   // Seatbelt must deny listing an existing directory. ENOENT in a fresh
   // HOME proves nothing. Never inspect or populate the caller's .codex.
   process.env.CODEX_HOME = fs.mkdtempSync(path.join(tmp, "codex-home-"));
+  process.env.T3CODE_HOME = path.join(tmp, "no-t3"); // evidence.account must not depend on this machine's T3 settings
   repo = path.join(tmp, "repo");
   fs.mkdirSync(path.join(repo, "src"), { recursive: true });
   execFileSync("git", ["init", "-q", repo]);
@@ -65,6 +67,8 @@ before(() => {
 after(() => {
   if (originalCodexHome === undefined) delete process.env.CODEX_HOME;
   else process.env.CODEX_HOME = originalCodexHome;
+  if (originalT3Home === undefined) delete process.env.T3CODE_HOME;
+  else process.env.T3CODE_HOME = originalT3Home;
   setFake({});
   fs.rmSync(tmp, { recursive: true, force: true });
 });

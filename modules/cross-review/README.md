@@ -187,7 +187,8 @@ T3 can have several instances (accounts) of one provider; `provider_usage_limits
   larger remaining share. A window that resets soon is paced here (unused quota is lost at the reset).
   An account with less than `pace.nearly_empty_below` (0.05) left comes after all others.
 - An account whose usage cannot be read is skipped over when another one is usable. With no usable
-  account the host is `ask` (any account is `ask`) or `skip`.
+  account the host is `ask` when any account is, else `skip` for the one with the most room (the account to
+  use if a human says "run anyway").
 - `hosts.<h>.reason` says why the account was chosen and what the others got; `selected[].account` and
   `hosts.<h>.account` name it.
 
@@ -208,6 +209,7 @@ answers it explicitly. The runner never moves on to another account.
 
 A provider key in `env_passthrough` (e.g. `ANTHROPIC_API_KEY`) would replace the chosen login, so a run with
 `--plan` and such a key set is `incomplete`. A run without `--plan` warns when several accounts are enabled.
+Code that calls `lib/` directly must pass the choice on: `runReview({ ..., account: accountFromPlan(plan, host) })`.
 
 Antigravity accounts are compared the same way, but its login is the T3 profile folder
 (`hosts.antigravity.runtime`), so with several enabled Antigravity accounts the plan still asks.
