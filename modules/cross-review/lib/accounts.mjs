@@ -18,6 +18,7 @@ export const ACCOUNT_HOSTS = {
 };
 
 const expand = (p, home) => (p === "~" ? home : p.startsWith("~/") ? path.join(home, p.slice(2)) : p);
+const sameDir = (a, b) => (a && b ? path.resolve(a) === path.resolve(b) : a === b);
 const isObject = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 
 /** { file } of the T3 settings on this machine: $T3CODE_HOME (set in every T3 session), else the only installation. */
@@ -79,7 +80,9 @@ function instanceHome(spec, id, v, home) {
   const e = own.get(spec.env);
   if (!e) return { dir: null, inherited: !cleared };
   if (e.sensitive === true || typeof e.value !== "string" || !e.value.trim()) return { problem: `instance ${id} sets ${spec.env} to a value that cannot be read from the settings` };
-  return absolute(expand(e.value.trim(), home), id);
+  // T3 passes this value on as it is (only ~ expanded), so it is neither trimmed nor normalized.
+  const dir = expand(e.value, home);
+  return path.isAbsolute(dir) ? { dir } : absolute(dir, id);
 }
 const absolute = (p, id) => (path.isAbsolute(p) ? { dir: path.resolve(p) } : { problem: `instance ${id} has a home path that is not absolute` });
 
@@ -114,10 +117,10 @@ export function resolveAccounts(host, entries, { explicit = {}, env = process.en
     const inst = t3.instances[i];
     if (inst.problem) return put(e.instance, { instanceId: inst.id, problem: inst.problem });
     // An instance without a home inherits T3's own environment. A caller home that belongs to no instance may be just that.
-    if (inst.inherited && callerDir && !t3.instances.some((x) => x.dir === callerDir))
+    if (inst.inherited && callerDir && !t3.instances.some((x) => sameDir(x.dir, callerDir)))
       return put(e.instance, { instanceId: inst.id, problem: `instance ${inst.id} has no home path and ${spec.env} is set here to a directory of no T3 instance, so its login may be there or at the default` });
-    // A T3 session that has the variable unset shows that T3 itself has none. Elsewhere it is an assumption, so say so.
-    const note = inst.inherited && !(env.T3CODE_THREAD_ID && !callerDir) ? `${inst.id} has no home path in T3: taken as the default login (${spec.env} unset). If T3 itself was started with ${spec.env}, pass plan --account-home ${e.instance}=<dir>` : null;
+    // Nothing here shows T3's own environment (a caller without the variable may have had it unset), so say what is assumed.
+    const note = inst.inherited ? `${inst.id} has no home path in T3: taken as the default login (${spec.env} unset). If T3 itself was started with ${spec.env}, pass plan --account-home ${e.instance}=<dir>` : null;
     put(e.instance, { instanceId: inst.id, home: inst.dir, source: "t3-settings", ...(note ? { note } : {}) });
   });
   return out;
@@ -169,7 +172,7 @@ export function callerAccount(host, { env = process.env, home = os.homedir() } =
   if (!spec) return { source: "caller" };
   const dir = env[spec.env]?.trim() ? path.resolve(env[spec.env].trim()) : null;
   const t3 = t3Instances(host, { env, home });
-  const here = (t3.instances ?? []).filter((x) => !x.problem && x.dir === dir);
+  const here = (t3.instances ?? []).filter((x) => !x.problem && sameDir(x.dir, dir));
   const same = here.some((x) => x.enabled) ? here.filter((x) => x.enabled) : here;
   const enabled = (t3.instances ?? []).filter((x) => x.enabled).length;
   const instanceId = same.length === 1 ? same[0].id : undefined;

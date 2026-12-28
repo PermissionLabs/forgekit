@@ -379,9 +379,9 @@ Known gaps (also written into each run's `hostLimits`):
 
 - Claude's 5-hour window is not in `hosts.claude.usage.windows`, so an account whose session quota is used up
   can still be chosen; that run ends `incomplete` with the host's error. (Not in `hostLimits`.)
-- An instance without a home path uses T3's own environment, normally the default login. That is proven only from a
-  T3 session where `CLAUDE_CONFIG_DIR` is unset; a caller that has a directory of no T3 instance makes the plan ask;
-  otherwise the default is assumed and `account.note` (a run warning) says so. An exact unset of the variable in
+- An instance without a home path uses T3's own environment, normally the default login. The settings cannot
+  show it: a caller that has a directory of no T3 instance makes the plan ask, otherwise the default is assumed and
+  `account.note` (a run warning) says so. An exact unset of the variable in
   that instance's T3 environment, or `--account-home`, settles it. (Not in `hostLimits`.)
 - Codex model commands can read Codex's `:minimal` platform set (system files under `/etc`,
   `/Library/Preferences`, `/System`, `/usr`); `none` entries cannot narrow it and Codex aborts at

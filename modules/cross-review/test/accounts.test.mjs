@@ -105,9 +105,10 @@ test("the chosen account's location is unknown -> ask with the reason, never the
 
 test("T3 settings: disabled flags and homes map to <provider>:<n>; the default account keeps the variable unset", () => {
   const m = machine(THREE);
-  m.env.T3CODE_THREAD_ID = "t"; // a T3 session with the variable unset proves the default login (no note)
   const r = resolveAccounts("claude", entries(false, true, false), m);
-  assert.deepEqual(r["claudeAgent:1"], { instance: "claudeAgent:1", instanceId: "claudeAgent", home: null, source: "t3-settings" });
+  const { note, ...first } = r["claudeAgent:1"];
+  assert.match(note, /taken as the default login/);
+  assert.deepEqual(first, { instance: "claudeAgent:1", instanceId: "claudeAgent", home: null, source: "t3-settings" });
   assert.deepEqual(r["claudeAgent:3"], { instance: "claudeAgent:3", instanceId: "third", home: path.join(m.home, ".claude-third"), source: "t3-settings" });
   // The built-in default instance exists although the settings do not list it.
   const { claudeAgent, ...rest } = THREE;
@@ -136,7 +137,10 @@ test("T3 environment lists: applied in order, a later unset undoes the value; an
     assert.equal(one([u, set]).home, "/srv/x");
   }
   assert.match(one([]).note, /taken as the default login/);
-  assert.equal(one([], { T3CODE_THREAD_ID: "t" }).note, undefined);
+  assert.match(one([], { T3CODE_THREAD_ID: "t" }).note, /taken as the default login/); // the caller may have had it unset (X3)
+  // The value reaches the child exactly as T3 passes it: not trimmed, not normalized (X6).
+  for (const value of ["/srv/account ", "/srv/link/../x", "/srv/x/"]) assert.equal(one([{ name: "CLAUDE_CONFIG_DIR", value }]).home, value);
+  assert.match(one([{ name: "CLAUDE_CONFIG_DIR", value: "rel" }]).problem, /not absolute/);
 });
 
 test("T3 settings that do not clearly identify the account are a problem, never a guess", () => {
@@ -272,6 +276,7 @@ test("end to end: plan picks the account with room and run gives the child exact
   assert.equal(a.evidence.account.instance, "claudeAgent:1");
   assert.equal(a.evidence.account.instanceId, "claudeAgent");
   assert.deepEqual(a.evidence.account.childEnv, { CLAUDE_CONFIG_DIR: null });
+  assert.match(a.evidence.warnings.join("\n"), /^account: claudeAgent has no home path/m);
   assert.match(a.stdout, /account=claudeAgent:1 \(claudeAgent\) chosen by plan/);
   // The other way round.
   const b = run("", "r2", "--plan", planWith("p3.json", usage(ok(1, 0.01, 93), off(2), ok(3, 0.9, 84))));
