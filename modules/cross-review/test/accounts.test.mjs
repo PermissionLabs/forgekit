@@ -269,6 +269,45 @@ test("--account-home for an account that is not in the usage data is refused; a 
   assert.equal(planOf([`claudeAgent:2=${m.home}`], ok(1, 0.7, 84), ok(2, 0.9, 84)).hosts.claude.account.home, m.home);
 });
 
+test("T3 settings changed after the usage was saved: a rename may have reordered the accounts, so the plan asks (X9)", () => {
+  const d = { driver: "claudeAgent" };
+  const m = machine({ a: { ...d, displayName: "Zzz" }, z: { ...d, displayName: "Zulu", config: { homePath: "~/z" } }, claudeAgent: { ...d, displayName: "Zzzz", enabled: false } });
+  fs.mkdirSync(path.join(m.home, "z"));
+  const changed = fs.statSync(path.join(m.home, ".t3", "userdata", "settings.json")).mtimeMs;
+  const planOf = (usageSavedAt, homes = [], u = usage(ok(1, 0.9, 84), ok(2, 0.1, 84), off(3))) =>
+    planForInstallation({ accountHomes: parseAccountHomes(homes), usageSavedAt, policy, author: "codex", dimensions: ["tests"], paths: ["a.ts"], usage: u }, m.home, {}).hosts.claude;
+  const stale = planOf(changed - 1000);
+  assert.equal(stale.decision, "ask");
+  assert.match(stale.reason, /settings changed after the usage data was saved/);
+  assert.equal(planOf(changed + 1000).account.instanceId, "z");
+  assert.equal(planOf(null).account.instanceId, "z");
+  assert.equal(planOf(changed - 1000, [`claudeAgent:1=${m.home}`]).account.home, m.home);
+  // The CLI takes the time from the usage file.
+  const f = (name, text) => { const p = path.join(m.home, name); fs.writeFileSync(p, text); return p; };
+  const file = f("usage.json", JSON.stringify(usage(ok(1, 0.9, 84), ok(2, 0.1, 84), off(3))));
+  const env = { ...process.env, HOME: m.home };
+  delete env.T3CODE_HOME; delete env.CLAUDE_CONFIG_DIR;
+  const cli = (sec) => {
+    fs.utimesSync(file, sec, sec);
+    const r = spawnSync(process.execPath, [path.join(HERE, "..", "cross-review.mjs"), "plan", "--author", "codex", "--paths-from", f("paths.txt", "a.ts\n"), "--dimensions", "tests", "--usage", file, "--out", path.join(m.home, "p.json"), "--policy", defaultPolicyPath()], { cwd: m.home, encoding: "utf8", env });
+    assert.ok([0, 3].includes(r.status), r.stdout + r.stderr);
+    return JSON.parse(fs.readFileSync(path.join(m.home, "p.json"), "utf8")).hosts.claude.decision;
+  };
+  assert.equal(cli(changed / 1000 - 5), "ask");
+  assert.equal(cli(changed / 1000 + 5), "use");
+});
+
+test("a home that cannot be looked up concerns only its own account (X10)", () => {
+  const d = { driver: "claudeAgent" };
+  const m = machine({ claudeAgent: d, x: { ...d, displayName: "Claude - x", enabled: false, config: { homePath: "~/loop/in" } } });
+  fs.symlinkSync("loop", path.join(m.home, "loop")); // ELOOP; an unreadable directory (EACCES) does not stop root
+  const planOf = (...e) => planForInstallation({ policy, author: "codex", dimensions: ["tests"], paths: ["a.ts"], usage: usage(...e) }, m.home, {}).hosts.claude;
+  const p = planOf(ok(1, 0.9, 84), off(2));
+  assert.equal(p.decision, "use");
+  assert.equal(p.account.instanceId, "claudeAgent");
+  assert.match(p.accounts[1].account.problem, /does not exist or cannot be read/);
+});
+
 test("end to end: plan picks the account with room and run gives the child exactly that login (both accounts)", () => {
   const m = machine(THREE);
   const third = path.join(m.home, ".claude-third");

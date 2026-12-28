@@ -124,7 +124,7 @@ export async function main(argv = process.argv.slice(2)) {
       const repoDir = path.resolve(o.repo ?? ".");
       const files = paths.map((p) => { let bytes = 0; try { bytes = fs.statSync(path.join(repoDir, p)).size; } catch {} return { path: p, bytes }; });
       if (o.prior) fs.accessSync(o.prior, fs.constants.R_OK);
-      const p = planForInstallation({ accountHomes: parseAccountHomes(o["account-home"]), policy, author, dimensions: dims.length ? dims : policy.default_dimensions ?? [], paths, usage, noUser: !!o["no-user"], files, rereview: !!o.prior, diffBytes: /^diff --git /m.test(diffText) ? Buffer.byteLength(diffText) : Infinity });
+      const p = planForInstallation({ accountHomes: parseAccountHomes(o["account-home"]), usageSavedAt: o.usage ? fs.statSync(o.usage).mtimeMs : null, policy, author, dimensions: dims.length ? dims : policy.default_dimensions ?? [], paths, usage, noUser: !!o["no-user"], files, rereview: !!o.prior, diffBytes: /^diff --git /m.test(diffText) ? Buffer.byteLength(diffText) : Infinity });
       if (outFile) { fs.mkdirSync(path.dirname(outFile), { recursive: true }); fs.writeFileSync(outFile, JSON.stringify(p, null, 2)); }
       console.log(JSON.stringify(p, null, 2));
       return p.status === "ok" ? 0 : p.status === "ask" ? 3 : 4;

@@ -210,8 +210,11 @@ function checkAccountHomes(policy, usage, accountHomes) {
     throw new Error(`--account-home ${k}: ${k.startsWith("antigravity:") ? "the Antigravity login is chosen by hosts.antigravity.runtime in the policy" : `no such account in --usage (${known.join(", ") || "none"})`}`);
 }
 
-/** Estimate with the same installed runtime and profile selection used when starting a review. */
-export function planForInstallation({ accountHomes = {}, ...options }, home, env = process.env) {
+/**
+ * Estimate with the same installed runtime and profile selection used when starting a review. usageSavedAt (ms): when
+ * the usage data was saved; T3 settings changed after that no longer say which account is which.
+ */
+export function planForInstallation({ accountHomes = {}, usageSavedAt = null, ...options }, home, env = process.env) {
   checkAccountHomes(options.policy, options.usage, accountHomes);
   let antigravityLayout = "cli";
   try {
@@ -220,7 +223,7 @@ export function planForInstallation({ accountHomes = {}, ...options }, home, env
   } catch {
     // Planning remains available on machines without a readable local runtime.
   }
-  const accountsOf = (host, entries) => resolveAccounts(host, entries, { explicit: accountHomes, env, home });
+  const accountsOf = (host, entries) => resolveAccounts(host, entries, { explicit: accountHomes, env, home, savedAt: usageSavedAt });
   return plan({ ...options, antigravityLayout, accountsOf });
 }
 

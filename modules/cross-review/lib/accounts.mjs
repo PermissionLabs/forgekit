@@ -18,7 +18,8 @@ export const ACCOUNT_HOSTS = {
 };
 
 const expand = (p, home) => (p === "~" ? home : p.startsWith("~/") ? path.join(home, p.slice(2)) : p);
-const isDirectory = (p) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
+// A path that cannot be looked at (EACCES, ELOOP) counts as missing: it concerns that one account, not the whole plan.
+const isDirectory = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const isObject = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 
 /** { file } of the T3 settings on this machine: $T3CODE_HOME (set in every T3 session), else the only installation. */
@@ -95,20 +96,23 @@ const byName = (label) => (a, b) => (a.displayName || label).localeCompare(b.dis
  * Where the login of each usage entry lives. entries: every provider_usage_limits entry of this host's provider, as
  * [{ instance, disabled }] in payload order. explicit: { "<provider>:<n>": "<dir>" | "default" } from --account-home.
  * Returns { <instance>: { instance, instanceId?, home, source, note? } | { instance, problem } }; home null = variable
- * unset. The mapping is used only when the settings match the usage data (same count, same disabled positions).
+ * unset. The mapping is used only when the settings match the usage data (same count, same disabled positions) and,
+ * with several entries, have not changed since the usage was saved (savedAt, ms): the usage data carries no names, so
+ * a rename that reorders the accounts would otherwise go unseen.
  * callerOnly: true marks a host or machine without T3 accounts, where the caller's login is the only one there is.
  */
-export function resolveAccounts(host, entries, { explicit = {}, env = process.env, home = os.homedir(), isDir = isDirectory } = {}) {
+export function resolveAccounts(host, entries, { explicit = {}, env = process.env, home = os.homedir(), isDir = isDirectory, savedAt = null } = {}) {
   const out = {};
   const spec = ACCOUNT_HOSTS[host];
   const put = (instance, v) => {
-    out[instance] = { instance, ...(v.home && !isDir(v.home) ? { ...(v.instanceId ? { instanceId: v.instanceId } : {}), problem: `its home does not exist: ${v.home}` } : v) };
+    out[instance] = { instance, ...(v.home && !isDir(v.home) ? { ...(v.instanceId ? { instanceId: v.instanceId } : {}), problem: `its home does not exist or cannot be read: ${v.home}` } : v) };
   };
   const t3 = !spec ? { absent: true, problem: `${host} has no per-account selection; its login is chosen by hosts.${host}.runtime in the policy` } : t3Instances(host, { env, home });
   let mismatch = t3.problem ?? null;
   if (!mismatch) {
     const list = t3.instances.sort(byName(spec.label));
     if (list.length !== entries.length || list.some((x, i) => x.enabled !== !entries[i].disabled)) mismatch = `the T3 settings (${list.length} ${spec.driver} instance(s), ${list.filter((x) => x.enabled).length} enabled) do not match the usage data (${entries.length}, ${entries.filter((e) => !e.disabled).length} enabled); was it saved on another machine?`;
+    else if (entries.length > 1 && savedAt !== null && fs.statSync(t3.file).mtimeMs > savedAt) mismatch = "the T3 settings changed after the usage data was saved, so its account numbers may mean other accounts now; save provider_usage_limits again";
   }
   const callerDir = (spec && env[spec.env]) || null;
   entries.forEach((e, i) => {
@@ -162,7 +166,7 @@ export function accountFromPlan(plan, host, want = null) {
   if (account.source === "caller") return account;
   if (account.problem || !(account.home === null || (typeof account.home === "string" && path.isAbsolute(account.home))))
     throw new Error(`location of ${host} account ${account.instance} is unknown: ${account.problem ?? "no home in the plan"}; run plan again with --account-home ${account.instance}=<dir>|default`);
-  if (account.home !== null && !isDirectory(account.home)) throw new Error(`home of ${host} account ${account.instance} does not exist: ${account.home}`);
+  if (account.home !== null && !isDirectory(account.home)) throw new Error(`home of ${host} account ${account.instance} does not exist or cannot be read: ${account.home}`);
   return account;
 }
 

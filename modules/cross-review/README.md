@@ -202,8 +202,9 @@ the only one of `~/.t3` and `~/.t3-custom`. Only instance ids, drivers, display 
 paths and names of environment overrides are used (plus the value of `CLAUDE_CONFIG_DIR`/`CODEX_HOME`);
 the file is never written. Save `usage.json` on the machine that runs the review. The plan is an `ask`, and
 `run --plan` a usage error, when the place is not certain: several accounts but no T3 settings, settings that do not match the usage
-data (count, disabled positions), several T3 installations without `T3CODE_HOME`, an instance with its own API key,
-`HOME` or T3-managed Codex home, or a directory that is gone. T3 numbers instances by display name
+data (count, disabled positions) or that changed after `usage.json` was saved (a rename can renumber the accounts;
+save the usage again), several T3 installations without `T3CODE_HOME`, an instance with its own API key,
+`HOME` or T3-managed Codex home, or a directory that is gone or cannot be read. T3 numbers instances by display name
 (its own label when unset), then id, not by settings order. `--account-home <provider>:<n>=<abs dir>|default`
 answers it explicitly (Claude and Codex; an account that is not in the usage data is a usage error). The runner never moves on to another account.
 Exceptions that keep the earlier verdict: one enabled account beside disabled ones whose place is uncertain still
@@ -213,6 +214,7 @@ plans and runs on the caller's login (`account.source: "caller"`), because there
 A provider key in `env_passthrough` (e.g. `ANTHROPIC_API_KEY`) would replace the chosen login, so a run with
 `--plan` and such a key set is `incomplete`. A run without `--plan` warns when several accounts are enabled.
 Code that calls `lib/` directly must pass the choice on: `runReview({ ..., account: accountFromPlan(plan, host) })`.
+Pass `usageSavedAt` (ms) to `planForInstallation` too; without it, settings changed after the usage was saved go unnoticed.
 
 Antigravity accounts are compared the same way, but its login is the T3 profile folder
 (`hosts.antigravity.runtime`), so with several enabled Antigravity accounts the plan still asks. With one enabled
