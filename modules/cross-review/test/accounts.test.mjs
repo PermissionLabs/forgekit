@@ -33,7 +33,7 @@ function machine(instances, { dir = ".t3" } = {}) {
   const h = home();
   fs.mkdirSync(path.join(h, dir, "userdata"), { recursive: true });
   fs.writeFileSync(path.join(h, dir, "userdata", "settings.json"), JSON.stringify({ providerInstances: instances }));
-  return { home: h, env: { HOME: h } };
+  return { home: h, env: { HOME: h }, isDir: () => true }; // the homes named in these settings need not exist
 }
 const THREE = {
   codex: { driver: "codex" },
@@ -129,7 +129,7 @@ test("T3 numbering: display name (the driver label when unset), then id; never s
 
 test("T3 environment lists: applied in order, a later unset undoes the value; an unproven default login is noted", () => {
   const set = { name: "CLAUDE_CONFIG_DIR", value: "/srv/x" };
-  const one = (environment, env = {}) => { const m = machine({ claudeAgent: { driver: "claudeAgent", environment } }); return resolveAccounts("claude", entries(false), { home: m.home, env })["claudeAgent:1"]; };
+  const one = (environment, env = {}) => { const m = machine({ claudeAgent: { driver: "claudeAgent", environment } }); return resolveAccounts("claude", entries(false), { ...m, env })["claudeAgent:1"]; };
   assert.equal(one([set]).home, "/srv/x");
   for (const u of [{ name: "CLAUDE_CONFIG_DIR", unset: "exact" }, { name: "CLAUDE_", unset: "prefix" }]) {
     assert.equal(one([set, u]).home, null);
@@ -177,7 +177,7 @@ test("T3 settings file: T3CODE_HOME wins; two installations without it are ambig
 test("--account-home names the place explicitly and wins over the settings", () => {
   assert.deepEqual(parseAccountHomes(["claudeAgent:1=default", "claudeAgent:3=/srv/c"]), { "claudeAgent:1": "default", "claudeAgent:3": "/srv/c" });
   for (const bad of [["claudeAgent:1"], ["claudeAgent:1=rel/dir"], ["claudeAgent=/x"], ["claudeAgent:1=/a", "claudeAgent:1=/b"]]) assert.throws(() => parseAccountHomes(bad), /--account-home/);
-  const r = resolveAccounts("claude", entries(false, false), { home: home(), env: {}, explicit: { "claudeAgent:1": "default", "claudeAgent:2": "/srv/c" } });
+  const r = resolveAccounts("claude", entries(false, false), { home: home(), env: {}, isDir: () => true, explicit: { "claudeAgent:1": "default", "claudeAgent:2": "/srv/c" } });
   assert.deepEqual([r["claudeAgent:1"].home, r["claudeAgent:2"].home], [null, "/srv/c"]);
 });
 
@@ -230,12 +230,43 @@ test("planForInstallation: a lone account without T3 settings still plans and ru
   assert.equal(p.hosts.claude.decision, "use");
   assert.equal(p.hosts.claude.account.source, "caller");
   assert.deepEqual(accountFromPlan(p, "claude"), p.hosts.claude.account);
+  assert.deepEqual(accountFromPlan(p, "claude", "claudeAgent:1"), p.hosts.claude.account); // naming it explicitly is the same (A2)
   // But one usage entry against settings with two instances is a contradiction, not a reason to use the caller's login (X1).
   const m = machine({ claudeAgent: { driver: "claudeAgent" }, b: { driver: "claudeAgent", config: { homePath: "/srv/b" } } });
   const q = planForInstallation({ policy, author: "codex", dimensions: ["tests"], paths: ["a.ts"], usage: usage(ok(1, 0.9, 84)) }, m.home, { CLAUDE_CONFIG_DIR: "/srv/b" });
   assert.equal(q.hosts.claude.decision, "use");
   assert.match(q.warnings.join(), /do not match the usage data/);
   assert.throws(() => accountFromPlan(q, "claude"), /location of claude account claudeAgent:1 is unknown/);
+});
+
+test("Antigravity: one enabled account beside disabled ones runs on its T3 profile with a warning (A1)", () => {
+  const ag = (n, over = {}) => ({ provider: "antigravity", instance: `antigravity:${n}`, status: "ok", observedAt: OBS, windows: [
+    { ...weekly(0.9, 2.5, "antigravity:gemini_5h"), kind: "session", windowDurationSec: 18000 }, weekly(0.9, 84, "antigravity:gemini_weekly")], ...over });
+  const planOf = (...e) => planForInstallation({ policy, author: "codex", dimensions: ["tests"], paths: ["a.ts"], usage: usage(...e) }, home(), {});
+  const p = planOf(ag(1), ag(2, { status: "unavailable", unavailableReason: "disabled", windows: [] }));
+  assert.equal(p.hosts.antigravity.decision, "use");
+  assert.doesNotMatch(p.warnings.join(), /account-home/);
+  for (const want of [null, "antigravity:1"]) {
+    const a = accountFromPlan(p, "antigravity", want);
+    assert.equal(a.source, "caller");
+    assert.match(a.warning, /only enabled antigravity account/);
+  }
+  assert.equal(accountFromPlan(planOf(ag(1)), "antigravity").warning, undefined);
+  const two = planOf(ag(1), ag(2));
+  assert.equal(two.hosts.antigravity.decision, "ask");
+  assert.doesNotMatch(two.hosts.antigravity.reason, /account-home/);
+});
+
+test("--account-home for an account that is not in the usage data is refused; a missing home is an ask (A3, A4)", () => {
+  const m = machine({ claudeAgent: { driver: "claudeAgent" }, b: { driver: "claudeAgent", displayName: "Claude - b", config: { homePath: "~/gone" } } });
+  const planOf = (homes, ...e) => planForInstallation({ accountHomes: parseAccountHomes(homes), policy, author: "codex", dimensions: ["tests"], paths: ["a.ts"], usage: e.length ? usage(...e) : null }, m.home, {});
+  for (const bad of ["claude:1=/srv/x", "claudeAgent:3=/srv/x"]) assert.throws(() => planOf([bad], ok(1, 0.9, 84), ok(2, 0.8, 84)), /no such account in --usage \(claudeAgent:1, claudeAgent:2\)/);
+  assert.throws(() => planOf(["antigravity:1=default"], ok(1, 0.9, 84)), /hosts\.antigravity\.runtime/);
+  assert.throws(() => planOf(["claudeAgent:1=default"]), /no such account/);
+  const gone = planOf([], ok(1, 0.7, 84), ok(2, 0.9, 84)).hosts.claude;
+  assert.equal(gone.decision, "ask");
+  assert.match(gone.reason, /location of claudeAgent:2 is unknown: its home does not exist/);
+  assert.equal(planOf([`claudeAgent:2=${m.home}`], ok(1, 0.7, 84), ok(2, 0.9, 84)).hosts.claude.account.home, m.home);
 });
 
 test("end to end: plan picks the account with room and run gives the child exactly that login (both accounts)", () => {

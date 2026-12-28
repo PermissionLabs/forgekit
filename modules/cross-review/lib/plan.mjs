@@ -67,9 +67,8 @@ export function gradeOf(policy, dimensions, paths) {
 export function hostPace(policy, host, usage, grade, { accountsOf = null } = {}) {
   const provider = policy.hosts[host].usage?.provider ?? host;
   if (!usage || !Array.isArray(usage.providers)) return { decision: "ask", reason: "usage unavailable (no --usage file)" };
-  const entries = usage.providers.filter((p) => p.provider === provider);
-  if (!entries.length) return { decision: "ask", reason: `usage unavailable: no ${provider} entry` };
-  const list = entries.map((e, i) => ({ e, instance: typeof e.instance === "string" ? e.instance : `${provider}:${i + 1}`, disabled: isDisabled(e) }));
+  const list = accountEntries(usage, provider);
+  if (!list.length) return { decision: "ask", reason: `usage unavailable: no ${provider} entry` };
   const where = accountsOf?.(host, list.map(({ instance, disabled }) => ({ instance, disabled }))) ?? {};
   const accounts = list.map(({ e, instance, disabled }) => ({
     instance,
@@ -78,6 +77,9 @@ export function hostPace(policy, host, usage, grade, { accountsOf = null } = {})
   }));
   return pickAccount(policy, host, accounts);
 }
+/** The provider's usage entries, one per account, in payload order (= T3's numbering). */
+const accountEntries = (usage, provider) => (Array.isArray(usage?.providers) ? usage.providers : []).filter((p) => p.provider === provider)
+  .map((e, i) => ({ e, instance: typeof e.instance === "string" ? e.instance : `${provider}:${i + 1}`, disabled: isDisabled(e) }));
 const isDisabled = (e) => e.status === "unavailable" && (e.unavailableReason ?? e.reason) === "disabled";
 
 /**
@@ -91,10 +93,12 @@ function pickAccount(policy, host, accounts) {
   if (!enabled.length) return { decision: "ask", reason: accounts.length === 1 ? "usage unavailable: disabled" : `usage unavailable: all ${accounts.length} accounts are disabled`, accounts };
   if (enabled.length === 1) {
     const [a] = enabled;
-    let account = a.account;
-    // One entry and no T3 accounts to look up (no settings here, or Antigravity): the caller's login, as before. A T3
-    // that is there but contradicts the entry stays a problem: run --plan must not guess.
-    if (account?.callerOnly && accounts.length === 1) account = { instance: a.instance, source: "caller", note: account.problem };
+    // No T3 accounts to look up: a single entry without T3 settings runs on the caller's login, as before. Antigravity
+    // always runs on its T3 profile folder (the adapter refuses more than one), so disabled entries change nothing
+    // but are worth a warning. A T3 that is there but contradicts the entries stays a problem: run --plan must not guess.
+    if (a.account?.callerOnly && (accounts.length === 1 || !ACCOUNT_HOSTS[host]))
+      a.account = { instance: a.instance, source: "caller", note: a.account.problem, ...(accounts.length > 1 ? { warning: `${a.instance} is the only enabled ${host} account, but ${a.account.problem}` } : {}) };
+    const { account } = a;
     return { ...strip(a), ...(account ? { account } : {}), accounts };
   }
   const line = (a) => (a.decision === "disabled" ? `${a.instance} disabled` : `${a.instance} ${a.decision} (${a.reason})`);
@@ -199,8 +203,16 @@ export function antigravityBudget(policyHost, dimensions, files, { rereview = fa
   return b;
 }
 
+/** Every --account-home must name an account in the usage data: a mistyped one would leave the wrong login in place. */
+function checkAccountHomes(policy, usage, accountHomes) {
+  const known = Object.keys(ACCOUNT_HOSTS).filter((h) => policy.hosts[h]).flatMap((h) => accountEntries(usage, policy.hosts[h].usage?.provider ?? h).map((x) => x.instance));
+  for (const k of Object.keys(accountHomes)) if (!known.includes(k))
+    throw new Error(`--account-home ${k}: ${k.startsWith("antigravity:") ? "the Antigravity login is chosen by hosts.antigravity.runtime in the policy" : `no such account in --usage (${known.join(", ") || "none"})`}`);
+}
+
 /** Estimate with the same installed runtime and profile selection used when starting a review. */
 export function planForInstallation({ accountHomes = {}, ...options }, home, env = process.env) {
+  checkAccountHomes(options.policy, options.usage, accountHomes);
   let antigravityLayout = "cli";
   try {
     const roots = installationRoots(options.policy.hosts.antigravity?.runtime ?? {}, home);

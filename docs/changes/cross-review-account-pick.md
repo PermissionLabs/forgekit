@@ -33,7 +33,7 @@ Details: [module README, Accounts](../../modules/cross-review/README.md#accounts
 
 ## Verification
 
-- `node --test modules/cross-review/test/*.test.mjs`: 202 tests, 201 pass, 0 fail, 1 skipped.
+- `node --test modules/cross-review/test/*.test.mjs`: 204 tests, 203 pass, 0 fail, 1 skipped.
 - An end-to-end test starts `plan` and `run` with a fake `claude` that writes down its `CLAUDE_CONFIG_DIR`: unset for
   the first account although the caller's variable names the third, and the third's directory when that one is chosen.
 - Live, real T3 settings and usage, called with the third account's `CLAUDE_CONFIG_DIR`: the plan chose `claudeAgent:1`
@@ -49,6 +49,5 @@ Details: [module README, Accounts](../../modules/cross-review/README.md#accounts
 | r2 | `3c00099`..`e8538de` | Codex, same model | `complete`, block. X1, X2, X4, X5 verified. X3 not verified: the note was left out for a T3 session with the variable unset, which proves nothing. `fixed`: always noted; the assumption itself stays accepted. X6 (high): a directory from the instance environment was trimmed and normalized. `fixed`: passed exactly as T3 does |
 | r3 | `3c00099`..`d97d895` | Codex, same model | `complete`, fix. X3 verified. X6 verified for absolute values; for `~/` values Codex asks for no normalization, but T3 itself expands them with `path.join`, so the result is the same (comment added). X7 (med): a run without `--plan` named the caller's account after trimming its directory. `fixed`: exact comparison |
 | r4 | `3c00099`..`fcc6570` | Codex, same model | `complete`, fix. X6, X7 verified. X8 (low): the README left out that a lone account without T3 settings still runs on the caller's login. `fixed` |
-
-Antigravity has not reviewed this change: its weekly window was at 13% (pace 0.37, below 0.6), so `plan` asks a human
-first. High grade needs both hosts, so the review gate is open until it runs or a human accepts the gap.
+| r5 | `3c00099`..`b0d9a69` | Codex, same model | `complete`, pass, 0 findings; X8 verified |
+| r6 | `3c00099`..`b0d9a69` | Antigravity `gemini-4-neon` high, run by human decision (2026-12-28) although its weekly window was at 13% (pace 0.37) | `complete`, block. A1 (high): one enabled Antigravity account beside a disabled one was planned but `run --plan` always refused it. A2 (med): naming a lone account with `--account` was refused. A3 (med): a mistyped `--account-home` was ignored. A4 (low): the plan did not notice a missing home directory. All `fixed` |

@@ -205,7 +205,7 @@ the file is never written. Save `usage.json` on the machine that runs the review
 data (count, disabled positions), several T3 installations without `T3CODE_HOME`, an instance with its own API key,
 `HOME` or T3-managed Codex home, or a directory that is gone. T3 numbers instances by display name
 (its own label when unset), then id, not by settings order. `--account-home <provider>:<n>=<abs dir>|default`
-answers it explicitly. The runner never moves on to another account.
+answers it explicitly (Claude and Codex; an account that is not in the usage data is a usage error). The runner never moves on to another account.
 Exceptions that keep the earlier verdict: one enabled account beside disabled ones whose place is uncertain still
 plans `use` (with a warning), and `run --plan` refuses it; a single usage entry on a machine without T3 settings
 plans and runs on the caller's login (`account.source: "caller"`), because there is no other account to confuse it with.
@@ -215,7 +215,8 @@ A provider key in `env_passthrough` (e.g. `ANTHROPIC_API_KEY`) would replace the
 Code that calls `lib/` directly must pass the choice on: `runReview({ ..., account: accountFromPlan(plan, host) })`.
 
 Antigravity accounts are compared the same way, but its login is the T3 profile folder
-(`hosts.antigravity.runtime`), so with several enabled Antigravity accounts the plan still asks.
+(`hosts.antigravity.runtime`), so with several enabled Antigravity accounts the plan still asks. With one enabled
+beside disabled ones the run uses that folder and warns; the adapter refuses when it finds more than one.
 
 ## How each host is held read-only
 

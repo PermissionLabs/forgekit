@@ -18,6 +18,7 @@ export const ACCOUNT_HOSTS = {
 };
 
 const expand = (p, home) => (p === "~" ? home : p.startsWith("~/") ? path.join(home, p.slice(2)) : p);
+const isDirectory = (p) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
 const isObject = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 
 /** { file } of the T3 settings on this machine: $T3CODE_HOME (set in every T3 session), else the only installation. */
@@ -97,10 +98,12 @@ const byName = (label) => (a, b) => (a.displayName || label).localeCompare(b.dis
  * unset. The mapping is used only when the settings match the usage data (same count, same disabled positions).
  * callerOnly: true marks a host or machine without T3 accounts, where the caller's login is the only one there is.
  */
-export function resolveAccounts(host, entries, { explicit = {}, env = process.env, home = os.homedir() } = {}) {
+export function resolveAccounts(host, entries, { explicit = {}, env = process.env, home = os.homedir(), isDir = isDirectory } = {}) {
   const out = {};
   const spec = ACCOUNT_HOSTS[host];
-  const put = (instance, v) => { out[instance] = { instance, ...v }; };
+  const put = (instance, v) => {
+    out[instance] = { instance, ...(v.home && !isDir(v.home) ? { ...(v.instanceId ? { instanceId: v.instanceId } : {}), problem: `its home does not exist: ${v.home}` } : v) };
+  };
   const t3 = !spec ? { absent: true, problem: `${host} has no per-account selection; its login is chosen by hosts.${host}.runtime in the policy` } : t3Instances(host, { env, home });
   let mismatch = t3.problem ?? null;
   if (!mismatch) {
@@ -159,7 +162,7 @@ export function accountFromPlan(plan, host, want = null) {
   if (account.source === "caller") return account;
   if (account.problem || !(account.home === null || (typeof account.home === "string" && path.isAbsolute(account.home))))
     throw new Error(`location of ${host} account ${account.instance} is unknown: ${account.problem ?? "no home in the plan"}; run plan again with --account-home ${account.instance}=<dir>|default`);
-  if (account.home !== null && !fs.statSync(account.home, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`home of ${host} account ${account.instance} does not exist: ${account.home}`);
+  if (account.home !== null && !isDirectory(account.home)) throw new Error(`home of ${host} account ${account.instance} does not exist: ${account.home}`);
   return account;
 }
 
