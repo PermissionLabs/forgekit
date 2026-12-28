@@ -23,7 +23,9 @@
     "use_at_or_above": 1.0,
     "high_only_at_or_above": 0.6,
     "reset_soon_minutes": 60,
-    "reset_soon_note": "A window that resets within this many minutes is not paced (remaining / tiny remaining time explodes); it only has to cover expected_cost for its kind, otherwise the plan asks."
+    "reset_soon_note": "A window that resets within this many minutes is not paced (remaining / tiny remaining time explodes); it only has to cover expected_cost for its kind, otherwise the plan asks.",
+    "nearly_empty_below": 0.05,
+    "nearly_empty_note": "Only when one host has several usable accounts: an account with less than this share left in a configured window is chosen after the others, because it may run out during the review."
   },
   "hosts": {
     "claude": {

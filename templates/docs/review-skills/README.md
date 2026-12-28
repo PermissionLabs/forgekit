@@ -64,14 +64,16 @@ ForgeKit ships that contract as the optional `modules/cross-review/` runner
 ```sh
 # choose reviewers (grade, pace from a saved provider_usage_limits file)
 node modules/cross-review/cross-review.mjs plan --author <host> \
-  --dimensions correctness,security --paths-from pr.patch --usage usage.json
-# run one read-only review per selected host, with the SAME dimensions
+  --dimensions correctness,security --paths-from pr.patch --usage usage.json \
+  --out .context/reviews/r1/plan.json
+# run one read-only review per selected host, with the SAME dimensions;
+# --plan runs it on the account the plan chose when a host has several
 node modules/cross-review/cross-review.mjs run --host <host> --rev <sha> \
   --dimensions correctness,security \
   --diff pr.patch --scope @scope.txt --brief brief.md \
   --checklist docs/review-skills/code-review.md \
   --checklist docs/review-skills/security-review.md \
-  --out .context/reviews/r1/<host>
+  --plan .context/reviews/r1/plan.json --out .context/reviews/r1/<host>
 # combine the hosts' reviews into one deduplicated summary
 node modules/cross-review/cross-review.mjs merge \
   --review .context/reviews/r1/<host-a> --review .context/reviews/r1/<host-b>

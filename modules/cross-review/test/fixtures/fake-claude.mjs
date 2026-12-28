@@ -8,6 +8,7 @@ const prompt = fs.readFileSync(0, "utf8"); // consume the prompt
 const retry = prompt.includes("=== CORRECTION ===");
 if (process.env.FAKE_ARGV_OUT) fs.writeFileSync(process.env.FAKE_ARGV_OUT, JSON.stringify(args));
 if (process.env.FAKE_ENV_OUT) fs.writeFileSync(process.env.FAKE_ENV_OUT, JSON.stringify(Object.keys(process.env)));
+if (process.env.FAKE_CONFIG_DIR_OUT) fs.writeFileSync(process.env.FAKE_CONFIG_DIR_OUT, JSON.stringify({ CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null }));
 const model = args[args.indexOf("--model") + 1];
 const emit = (m) => process.stdout.write(JSON.stringify(m) + "\n");
 emit({ type: "system", subtype: "init", model: process.env.FAKE_INIT_MODEL ?? model, cwd: process.cwd(), tools: (process.env.FAKE_TOOLS ?? "Glob,Grep,Read,StructuredOutput").split(","), mcp_servers: [], permissionMode: "dontAsk" });

@@ -2,6 +2,7 @@
 // Usage data is whatever the caller saved from the T3 MCP tool `provider_usage_limits`.
 import { findRuntime, installationRoots } from "../adapters/antigravity.mjs";
 import { HOSTS } from "./policy.mjs";
+import { ACCOUNT_HOSTS, resolveAccounts } from "./accounts.mjs";
 import { parseDiffPaths } from "./diff.mjs";
 import { groupsFor, layoutConfig, runTurns, totalBudget } from "./turns.mjs";
 
@@ -56,22 +57,72 @@ export function gradeOf(policy, dimensions, paths) {
 // ---------------------------------------------------------------- pace
 /**
  * Per-host pace from a provider_usage_limits payload.
- * Returns { decision: "use"|"skip"|"ask", pace, worstWindow, windows[], reason }.
+ * Returns { decision: "use"|"skip"|"ask", pace, worstWindow, windows[], reason, account?, accounts[] }.
+ * A provider can have several entries, one per account; see pickAccount. accountsOf(host, entries) says where each
+ * account's login lives (lib/accounts.mjs resolveAccounts).
  * Expected cost (hosts.<h>.expected_cost, keyed by window kind, e.g. "session" for a 5 h window and "weekly")
  * is compared with every window's remaining fraction. A window that resets within pace.reset_soon_minutes is
  * not paced (rf / tiny remaining time would blow up): it only has to cover the expected cost.
  */
-export function hostPace(policy, host, usage, grade) {
-  const hp = policy.hosts[host];
-  const paceCfg = policy.pace ?? { use_at_or_above: 1, high_only_at_or_above: 0.6 };
-  const provider = hp.usage?.provider ?? host;
-  const wanted = hp.usage?.windows;
+export function hostPace(policy, host, usage, grade, { accountsOf = null } = {}) {
+  const provider = policy.hosts[host].usage?.provider ?? host;
   if (!usage || !Array.isArray(usage.providers)) return { decision: "ask", reason: "usage unavailable (no --usage file)" };
   const entries = usage.providers.filter((p) => p.provider === provider);
   if (!entries.length) return { decision: "ask", reason: `usage unavailable: no ${provider} entry` };
-  if (entries.length > 1) return { decision: "ask", reason: `usage ambiguous: ${entries.length} ${provider} instances` };
-  const e = entries[0];
-  if (e.status !== "ok") return { decision: "ask", reason: `usage ${e.status ?? "unknown"}${e.reason ? `: ${e.reason}` : ""}` };
+  const list = entries.map((e, i) => ({ e, instance: typeof e.instance === "string" ? e.instance : `${provider}:${i + 1}`, disabled: isDisabled(e) }));
+  const where = accountsOf?.(host, list.map(({ instance, disabled }) => ({ instance, disabled }))) ?? {};
+  const accounts = list.map(({ e, instance, disabled }) => ({
+    instance,
+    ...(disabled ? { decision: "disabled", reason: "disabled in T3" } : entryPace(policy, host, e, usage, grade)),
+    ...(where[instance] ? { account: where[instance] } : {}),
+  }));
+  return pickAccount(policy, host, accounts);
+}
+const isDisabled = (e) => e.status === "unavailable" && (e.unavailableReason ?? e.reason) === "disabled";
+
+/**
+ * One verdict per host from its accounts (instances). Disabled ones never count. With one enabled account its verdict
+ * is the host's. With several, the usable one with the most room wins; an account whose usage cannot be read, or that
+ * is over pace, does not stop the others. A chosen account whose location is unknown is an ask, never a silent switch.
+ */
+function pickAccount(policy, host, accounts) {
+  const enabled = accounts.filter((a) => a.decision !== "disabled");
+  const strip = ({ instance, account, ...verdict }) => verdict;
+  if (!enabled.length) return { decision: "ask", reason: accounts.length === 1 ? "usage unavailable: disabled" : `usage unavailable: all ${accounts.length} accounts are disabled`, accounts };
+  if (enabled.length === 1) {
+    const [a] = enabled;
+    let account = a.account;
+    // The only instance T3 knows: with no location for it, the caller's login is the only candidate (as before).
+    if (account?.problem && accounts.length === 1) account = { instance: a.instance, source: "caller", note: account.problem };
+    return { ...strip(a), ...(account ? { account } : {}), accounts };
+  }
+  const line = (a) => `${a.instance} ${a.decision} (${a.reason})`;
+  const usable = enabled.filter((a) => a.decision === "use").sort(moreRoom(policy.pace?.nearly_empty_below ?? 0.05));
+  if (!usable.length) return { decision: enabled.some((a) => a.decision === "ask") ? "ask" : "skip", reason: `no usable account: ${enabled.map(line).join("; ")}`, accounts };
+  const [best] = usable;
+  const others = accounts.filter((a) => a !== best).map((a) => (a.decision === "disabled" ? `${a.instance} disabled` : line(a))).join("; ");
+  const why = `${best.instance} has the most room (${best.reason}, ${Math.round(roomOf(best).remaining * 100)}% left); others: ${others}`;
+  if (!best.account || best.account.problem)
+    return { ...strip(best), decision: "ask", reason: `${why}; but its location is unknown: ${best.account?.problem ?? "not looked up"}${ACCOUNT_HOSTS[host] ? ` (plan --account-home ${best.instance}=<dir>|default)` : ""}`, accounts };
+  return { ...strip(best), reason: why, account: best.account, accounts };
+}
+
+// Room of a usable account: its worst configured window, as pace and as plain remaining share. Unlike the verdict, a
+// window that resets soon is paced too: what is left there is lost at the reset, so it is the one to spend first.
+const roomOf = (a) => ({ pace: Math.min(...a.windows.map((w) => w.remainingFraction / w.remainingTimeFraction)), remaining: Math.min(...a.windows.map((w) => w.remainingFraction)) });
+/** Most room first; an almost empty account (it may run out during the review) goes after every other one. */
+const moreRoom = (floor) => (a, b) => {
+  const [x, y] = [roomOf(a), roomOf(b)];
+  return (x.remaining < floor) - (y.remaining < floor) || y.pace - x.pace || y.remaining - x.remaining;
+};
+
+/** Pace verdict of one provider_usage_limits entry (one account). */
+function entryPace(policy, host, e, usage, grade) {
+  const hp = policy.hosts[host];
+  const paceCfg = policy.pace ?? { use_at_or_above: 1, high_only_at_or_above: 0.6 };
+  const wanted = hp.usage?.windows;
+  const why = e.unavailableReason ?? e.reason;
+  if (e.status !== "ok") return { decision: "ask", reason: `usage ${e.status ?? "unknown"}${why ? `: ${why}` : ""}` };
   const all = Array.isArray(e.windows) ? e.windows : [];
   const windows = wanted?.length ? wanted.map((id) => all.find((w) => w.id === id) ?? { id, missing: true }) : all;
   if (!windows.length) return { decision: "ask", reason: "usage has no windows" };
@@ -146,7 +197,7 @@ export function antigravityBudget(policyHost, dimensions, files, { rereview = fa
 }
 
 /** Estimate with the same installed runtime and profile selection used when starting a review. */
-export function planForInstallation(options, home) {
+export function planForInstallation({ accountHomes = {}, ...options }, home, env = process.env) {
   let antigravityLayout = "cli";
   try {
     const roots = installationRoots(options.policy.hosts.antigravity?.runtime ?? {}, home);
@@ -154,24 +205,25 @@ export function planForInstallation(options, home) {
   } catch {
     // Planning remains available on machines without a readable local runtime.
   }
-  return plan({ ...options, antigravityLayout });
+  const accountsOf = (host, entries) => resolveAccounts(host, entries, { explicit: accountHomes, env, home });
+  return plan({ ...options, antigravityLayout, accountsOf });
 }
 
 // ---------------------------------------------------------------- selection
 /**
- * plan({policy, author, dimensions, paths, usage, noUser, files?, rereview?, diffBytes?, antigravityLayout?}) ->
+ * plan({policy, author, dimensions, paths, usage, noUser, files?, rereview?, diffBytes?, antigravityLayout?, accountsOf?}) ->
  *   { status: "ok"|"ask"|"blocked", grade, gradeReasons, required, selected[], hosts{}, questions[], reason }
  * The author host is never a reviewer; selected hosts are distinct; the runner never substitutes a host silently.
  */
-export function plan({ policy, author, dimensions, paths, usage, noUser = false, files = null, rereview = false, diffBytes = Infinity, antigravityLayout = "cli" }) {
+export function plan({ policy, author, dimensions, paths, usage, noUser = false, files = null, rereview = false, diffBytes = Infinity, antigravityLayout = "cli", accountsOf = null }) {
   if (!HOSTS.includes(author)) throw new Error(`--author must be one of ${HOSTS.join(", ")}`);
   const { grade, reasons, required } = gradeOf(policy, dimensions, paths);
   const order = [...new Set(policy.host_order ?? Object.keys(policy.hosts))].filter((h) => policy.hosts[h]);
   const eligible = order.filter((h) => h !== author);
   const hosts = {};
   hosts[author] = { decision: "excluded", reason: "author host is never a reviewer" };
-  for (const h of eligible) hosts[h] = hostPace(policy, h, usage, grade);
-  const pin = (h) => ({ host: h, model: policy.hosts[h].model, effort: policy.hosts[h].effort_map[policy.review_effort] });
+  for (const h of eligible) hosts[h] = hostPace(policy, h, usage, grade, { accountsOf });
+  const pin = (h) => ({ host: h, model: policy.hosts[h].model, effort: policy.hosts[h].effort_map[policy.review_effort], ...(hosts[h].account ? { account: hosts[h].account.instance } : {}) });
   const use = eligible.filter((h) => hosts[h].decision === "use");
   const ask = eligible.filter((h) => hosts[h].decision === "ask");
   const skip = eligible.filter((h) => hosts[h].decision === "skip");
@@ -182,6 +234,7 @@ export function plan({ policy, author, dimensions, paths, usage, noUser = false,
     ...skip.map((h) => `${h}: skipped (${hosts[h].reason}); run ${h} as a reviewer anyway?`),
   ];
   const warnings = [];
+  for (const { host: h } of selected) if (hosts[h].account?.problem) warnings.push(`${h}: location of ${hosts[h].account.instance} is unknown (${hosts[h].account.problem}); run --plan will refuse it until plan gets --account-home`);
   // A65: no budget (and no warning) when antigravity is the author, i.e. never a reviewer in this plan.
   if (hosts.antigravity && hosts.antigravity.decision !== "excluded" && policy.hosts.antigravity) {
     hosts.antigravity.budget = antigravityBudget(policy.hosts.antigravity, dimensions, files ?? paths.length, { rereview, diffBytes, layout: antigravityLayout });

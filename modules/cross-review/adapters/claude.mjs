@@ -2,6 +2,7 @@
 // Flags verified against `claude --help` (Claude Code 2.1.332) and one live run on 2026-11-26.
 import { insideRoot, realish, redact, sha256 } from "../lib/inputs.mjs";
 import { runProcess, scrubEnv } from "../lib/proc.mjs";
+import { applyAccount } from "../lib/accounts.mjs";
 
 export const READ_TOOLS = ["Read", "Grep", "Glob"];
 // StructuredOutput is how --json-schema returns the answer; it is not a file or network tool.
@@ -28,9 +29,12 @@ export function buildArgv(pin, jsonSchema) {
   ];
 }
 
-/** Minimal child environment: BASE_ENV, CLAUDE_CONFIG_DIR (auth location) and hosts.claude.env_passthrough. */
-export function buildEnv(base = process.env, passthrough = []) {
-  const env = scrubEnv(base, ["CLAUDE_CONFIG_DIR", ...passthrough]);
+/**
+ * Minimal child environment: BASE_ENV, CLAUDE_CONFIG_DIR (auth location) and hosts.claude.env_passthrough. A pinned
+ * account (run --plan) replaces the caller's CLAUDE_CONFIG_DIR, or removes it for the default login.
+ */
+export function buildEnv(base = process.env, passthrough = [], account = null) {
+  const env = applyAccount(scrubEnv(base, ["CLAUDE_CONFIG_DIR", ...passthrough]), "claude", account);
   env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"; // no telemetry/autoupdate/error reporting traffic
   env.DISABLE_AUTOUPDATER = "1";
   return env;
@@ -218,7 +222,8 @@ export async function run(ctx) {
   // Evidence keeps long values as length + hash; the bypass guard in runProcess sees the full argv before spawn.
   const out = { argv: [bin, ...argv.map((x) => (x.length > 200 ? `<${x.length} chars sha256:${sha256(x)}>` : x))], attempts: [], reasons: [], warnings: [], toolAudit: [] };
   const deadline = Date.now() + pin.timeoutMs;
-  const env = buildEnv(process.env, pin.envPassthrough ?? pin.config.env_passthrough ?? []);
+  const env = buildEnv(process.env, pin.envPassthrough ?? pin.config.env_passthrough ?? [], ctx.account);
+  out.accountEnv = { CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR ?? null };
   let text = prompt;
   for (let attempt = 0; attempt < 2; attempt++) {
     const remaining = deadline - Date.now();

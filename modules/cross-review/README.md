@@ -11,7 +11,8 @@ modules/cross-review/
   cross-review.mjs        CLI: plan | run | merge
   review-policy.json      pinned models, effort map, grade rules, pace thresholds, per-host usage windows, prompt budget
   lib/policy.mjs          policy loading/validation (model ids live only in the policy)
-  lib/plan.mjs            grade, reviewer selection, pace, Antigravity budget estimate
+  lib/plan.mjs            grade, reviewer selection, pace, account choice, Antigravity budget estimate
+  lib/accounts.mjs        where each account's login lives (T3 settings or --account-home), pinning it for a run
   lib/turns.mjs           Antigravity turn groups / file chunks / total budget (shared by plan and the adapter)
   lib/diff.mjs            diff path extraction (hunk-aware, git-quoted paths decoded)
   lib/merge.mjs           multi-host review merge (grouping by place + claim similarity)
@@ -30,13 +31,15 @@ modules/cross-review/
 # 1. Choose reviewers. usage.json is the saved output of the T3 MCP tool `provider_usage_limits`;
 #    the runner never reads tokens or calls provider APIs itself.
 node modules/cross-review/cross-review.mjs plan --author claude \
-  --dimensions correctness,security --paths-from pr.patch --usage usage.json [--prior findings.json] [--no-user] [--out plan.json]
+  --dimensions correctness,security --paths-from pr.patch --usage usage.json [--prior findings.json] [--no-user] [--out plan.json] \
+  [--account-home claudeAgent:3=/abs/dir|default]
 
 # 2. Run one review per selected host, with the same --dimensions as the plan.
 node modules/cross-review/cross-review.mjs run --host codex --rev <sha> --diff pr.patch \
   --dimensions correctness,security --scope @scope.txt --brief brief.md --out .context/reviews/r1/codex \
   [--context @refs.txt] [--checklist docs/review-skills/code-review.md --checklist docs/review-skills/security-review.md] \
-  [--prior r0/codex/review.json --dispositions dispositions.json] [--id-start 9]
+  [--prior r0/codex/review.json --dispositions dispositions.json] [--id-start 9] \
+  [--plan plan.json [--account claudeAgent:3]]
 
 # 3. Merge the hosts' reviews into one deduplicated summary (run directories or their evidence.json).
 node modules/cross-review/cross-review.mjs merge --review .context/reviews/r1/codex \
@@ -47,6 +50,8 @@ node modules/cross-review/cross-review.mjs merge --review .context/reviews/r1/co
 decision). `run` exits 0 (`complete`) or 1 (`incomplete`). `merge` exits 0 when every input run is
 complete, 1 otherwise. 2 is a usage error (including unknown or repeated options).
 
+- `run --plan <plan.json>`: run on the account the plan chose (see Accounts). Without it a run uses the
+  caller's own login, as before. `--account <provider>:<n>` picks another account listed in that plan.
 - `--scope` and `--context`: a comma list of repo paths, or `@<file>` with one repo path per line
   (`#` comments). A bare file name is always a repo path, never a list file.
 - `--checklist` (repeatable, one path each): a relative path, or an absolute path inside the
@@ -122,7 +127,7 @@ the highest prior id of the same prefix (override with `--id-start`). In the cha
 to `fixed`, `filed_followup`, `accepted_with_reason`, `blocked`.
 
 **Evidence** (`<out>/evidence.json`, plus `review.json`, `summary.txt`, `prompt.txt`, `raw/`):
-reviewer id, pinned model/effort, reported model and effort (`effortCheck`: verified, or
+reviewer id, account (instance, T3 instance id, home, who chose it, and `childEnv`: the login variable the child got), pinned model/effort, reported model and effort (`effortCheck`: verified, or
 `unreported` for Claude, which never reports it; a host that reports effort but omits it is
 `incomplete`), prompt hash, timeout, status and reasons, token counts summed over attempts,
 tool/path audit, argv, attempts (each with its own reported model and signal log). Any failure, any audit violation, or a
@@ -170,6 +175,42 @@ another reviewer or model. Raw logs are scrubbed of token-like strings and Googl
 - pace ≥ `use_at_or_above` (1.0): use. Between `high_only_at_or_above` (0.6) and 1.0: use only for
   high grade. Below 0.6: skip with a one-line question. Usage unavailable: `ask`. `--no-user` turns
   `ask` into `blocked`. Thresholds and cost estimates are provisional (`pace.provisional`).
+
+### Accounts
+
+T3 can have several instances (accounts) of one provider; `provider_usage_limits` lists them as
+`<provider>:<n>`. For each host `plan` decides per account and then once for the host:
+
+- Accounts disabled in T3 never count. One enabled account gives the same verdict as before.
+- With several enabled accounts each gets its own pace verdict (`hosts.<h>.accounts[]`). Of those with
+  `use`, the one with the most room is chosen: highest pace of its worst configured window, then the
+  larger remaining share. A window that resets soon is paced here (unused quota is lost at the reset).
+  An account with less than `pace.nearly_empty_below` (0.05) left comes after all others.
+- An account whose usage cannot be read is skipped over when another one is usable. With no usable
+  account the host is `ask` (any account is `ask`) or `skip`.
+- `hosts.<h>.reason` says why the account was chosen and what the others got; `selected[].account` and
+  `hosts.<h>.account` name it.
+
+`run --plan plan.json` starts the reviewer on that login by setting `CLAUDE_CONFIG_DIR` (Claude) or
+`CODEX_HOME` (Codex), or by removing the variable for the default login. On macOS the default Claude login
+is found only while `CLAUDE_CONFIG_DIR` is unset: `~/.claude` spelled out is a different, signed-out login
+(checked with `claude auth status`, 2.1.358), so the plan records `home: null` for it.
+
+Where a login lives comes from the T3 settings of this machine: `$T3CODE_HOME/userdata/settings.json`, else
+the only one of `~/.t3` and `~/.t3-custom`. Only instance ids, drivers, display names, enabled flags, home
+paths and names of environment overrides are used (plus the value of `CLAUDE_CONFIG_DIR`/`CODEX_HOME`);
+the file is never written. Save `usage.json` on the machine that runs the review. The plan is an `ask`, and
+`run --plan` a usage error, when the place is not certain: no settings, settings that do not match the usage
+data (count, disabled positions), a number that could be two instances, an instance with its own API key,
+`HOME` or T3-managed Codex home, or a directory that is gone. T3 numbers instances by display name, then id;
+the settings order is checked too and must agree. `--account-home <provider>:<n>=<abs dir>|default`
+answers it explicitly. The runner never moves on to another account.
+
+A provider key in `env_passthrough` (e.g. `ANTHROPIC_API_KEY`) would replace the chosen login, so a run with
+`--plan` and such a key set is `incomplete`. A run without `--plan` warns when several accounts are enabled.
+
+Antigravity accounts are compared the same way, but its login is the T3 profile folder
+(`hosts.antigravity.runtime`), so with several enabled Antigravity accounts the plan still asks.
 
 ## How each host is held read-only
 
@@ -334,6 +375,10 @@ estimates the same way.
 
 Known gaps (also written into each run's `hostLimits`):
 
+- Claude's 5-hour window is not in `hosts.claude.usage.windows`, so an account whose session quota is used up
+  can still be chosen; that run ends `incomplete` with the host's error. (Not in `hostLimits`.)
+- An instance without a home path uses T3's own environment. A `CLAUDE_CONFIG_DIR` set for the T3 app itself is
+  noticed only when the caller has it too. (Not in `hostLimits`.)
 - Codex model commands can read Codex's `:minimal` platform set (system files under `/etc`,
   `/Library/Preferences`, `/System`, `/usr`); `none` entries cannot narrow it and Codex aborts at
   start without it. The codex process itself is unconfined. Commands Codex refuses before running

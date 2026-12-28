@@ -45,7 +45,8 @@ const readJson = (p, what) => { try { return JSON.parse(fs.readFileSync(p, "utf8
 
 /**
  * runReview(opts, policy, policyPath) -> evidence
- * opts: { host, repo, rev, diff, scope[], context[], checklist[], brief, out, dimensions[], prior?, dispositions?, idStart? }
+ * opts: { host, repo, rev, diff, scope[], context[], checklist[], brief, out, dimensions[], prior?, dispositions?, idStart?, account? }
+ * account: lib/accounts.mjs accountFromPlan (pinned) or callerAccount (the caller's own login, the default).
  */
 export async function runReview(opts, policy, policyPath) {
   const adapter = ADAPTERS[opts.host];
@@ -109,7 +110,7 @@ async function reviewWithInput({ opts, adapter, pin, prefix, policyPath, prior, 
   if (budgetError) res = { reasons: [budgetError.message], warnings: [], attempts: [] };
   else try {
     res = await adapter.run({
-      input, pin, prompt, promptFor, jsonSchema, prefix, idStart, priorIds, dimensions, log, workDir: rawDir, deps: opts.deps,
+      input, pin, prompt, promptFor, jsonSchema, prefix, idStart, priorIds, dimensions, log, workDir: rawDir, deps: opts.deps, account: opts.account ?? null,
       validate: mkValidate(dimensions, priorIds),
       validateGroup: (raw, dims, mustCover, start = idStart) => mkValidate(dims, mustCover, start)(raw),
     });
@@ -140,6 +141,8 @@ async function reviewWithInput({ opts, adapter, pin, prefix, policyPath, prior, 
     if (final.length) reasons.push(...final.map((e) => `merged_review_invalid:${e}`));
   } else if (!reasons.length) reasons.push("no_valid_review");
   if (input.diffFilesNotInScope.length) warnings.push(`diff files not in scope: ${input.diffFilesNotInScope.join(", ")}`);
+  const { warning: accountWarning, ...accountRecord } = opts.account ?? {};
+  if (accountWarning) warnings.push(accountWarning);
   const uniq = [...new Set(reasons)];
   const status = res.review && uniq.length === 0 ? "complete" : "incomplete";
 
@@ -150,6 +153,8 @@ async function reviewWithInput({ opts, adapter, pin, prefix, policyPath, prior, 
     incompleteReasons: uniq,
     warnings,
     pinned: { model: pin.model, effort: pin.effort, review_effort: pin.review_effort, policyFile: policyPath, policySha256: sha256(fs.readFileSync(policyPath)) },
+    // Which login ran: what was asked for, and the variable the child process really got (null: unset, default login).
+    account: { source: "caller", ...accountRecord, childEnv: res.accountEnv ?? null },
     reported: res.reported ?? null,
     // A84: false as well when an adapter's own per-turn/per-message model check failed (generation, proxy, usage).
     // (r8 delta) also the per-attempt audit reasons, which a timeout or abandoned-pipe branch may not have propagated.
@@ -200,6 +205,8 @@ export function summarize(ev, evidencePath) {
   }
   for (const p of r?.prior_verification ?? []) lines.push(`prior ${p.id}: ${p.verified ? "verified" : "NOT verified"}`);
   if (ev.status !== "complete") lines.push(`incomplete: ${ev.incompleteReasons.join("; ")}`);
+  const acc = ev.account;
+  if (acc?.instance || acc?.instanceId) lines.splice(2, 0, `account=${[acc.instance, acc.instanceId && `(${acc.instanceId})`].filter(Boolean).join(" ")} chosen by ${acc.source === "caller" ? "the caller's environment" : "plan"}`);
   lines.push(`evidence: ${evidencePath}`);
   return lines.join("\n");
 }

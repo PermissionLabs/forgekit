@@ -17,6 +17,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { insideRoot, realish, redact, sha256 } from "../lib/inputs.mjs";
 import { runProcess, scrubEnv } from "../lib/proc.mjs";
+import { applyAccount } from "../lib/accounts.mjs";
 import * as sandbox from "../lib/sandbox.mjs";
 
 // Features that add tools beyond shell reads (delegation, connectors, browser, MCP-bearing plugins, ...).
@@ -64,9 +65,9 @@ export function buildArgv(pin, { snapshot, schemaPath, lastMessagePath, permissi
   ];
 }
 
-/** Minimal child environment: BASE_ENV, CODEX_HOME (auth location) and hosts.codex.env_passthrough. */
-export function buildEnv(base = process.env, passthrough = []) {
-  return scrubEnv(base, ["CODEX_HOME", ...passthrough]);
+/** Minimal child environment: BASE_ENV, CODEX_HOME (auth location; a pinned account replaces it) and hosts.codex.env_passthrough. */
+export function buildEnv(base = process.env, passthrough = [], account = null) {
+  return applyAccount(scrubEnv(base, ["CODEX_HOME", ...passthrough]), "codex", account);
 }
 
 // ---------------------------------------------------------------- transcript
@@ -435,7 +436,8 @@ export async function run(ctx) {
     "The shell-command audit is evidence only (warnings): the self-tested OS sandbox decides what model-run commands could read. Sandbox denials are not counted (no reliable marker in the transcript).",
     "The reported model is the client-resolved value from the codex exec header; the server does not echo the model per request.",
   ];
-  const env = buildEnv(process.env, pin.envPassthrough ?? pin.config.env_passthrough ?? []);
+  const env = buildEnv(process.env, pin.envPassthrough ?? pin.config.env_passthrough ?? [], ctx.account);
+  out.accountEnv = { CODEX_HOME: env.CODEX_HOME ?? null };
   const sbx = prepareSandbox({ pin, input, env, log, deps: ctx.deps ?? {} });
   if (sbx.record) out.isolation.osSandbox = sbx.record;
   if (sbx.reasons) { out.reasons.push(...sbx.reasons); return out; }

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // cross-review: host-neutral cross-review runner (zero dependencies, Node >= 20).
 //
-//   cross-review.mjs plan  --author <host> --paths-from <diff|list> [--dimensions a,b] [--usage <usage.json>] [--prior <findings.json>] [--no-user] [--out <file>] [--repo <dir>] [--policy <file>]
+//   cross-review.mjs plan  --author <host> --paths-from <diff|list> [--dimensions a,b] [--usage <usage.json>] [--prior <findings.json>] [--no-user] [--out <file>] [--repo <dir>] [--policy <file>] [--account-home <provider:n>=<dir>|default]...
 //   cross-review.mjs run   --host <host> --rev <sha> --diff <patch> --scope <a,b|@list> --brief <md> --out <dir>
 //                          [--repo <dir>] [--dimensions a,b] [--context <a,b|@list>] [--checklist <path>]... [--prior <findings.json> --dispositions <file>] [--id-start <n>] [--policy <file>]
+//                          [--plan <plan.json> [--account <provider:n>]]  (run on the account the plan chose, or on another one from it)
 //   cross-review.mjs merge --review <run dir|evidence.json> --review <...> [--out <file>] [--repo <dir>] [--line-window <n>]
 //                          (only runs whose evidence.json says status=complete are merged)
 //
@@ -15,14 +16,15 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultPolicyPath, HOSTS, loadPolicy } from "./lib/policy.mjs";
 import { pathsFromDiffText, planForInstallation } from "./lib/plan.mjs";
-import { readList, realish } from "./lib/inputs.mjs";
+import { readList, realish, sha256 } from "./lib/inputs.mjs";
 import { runReview, summarize } from "./lib/run.mjs";
+import { accountFromPlan, callerAccount, parseAccountHomes } from "./lib/accounts.mjs";
 import { loadReviewEntry, mergeReviews } from "./lib/merge.mjs";
 
 // Flags per command: value flags, repeatable value flags, boolean flags. Anything else is a usage error.
 export const SPEC = {
-  plan: { values: ["author", "dimensions", "paths-from", "usage", "out", "policy", "repo", "prior"], multi: [], bool: ["no-user"] },
-  run: { values: ["host", "rev", "diff", "scope", "brief", "out", "repo", "dimensions", "context", "prior", "dispositions", "id-start", "policy"], multi: ["checklist"], bool: [] },
+  plan: { values: ["author", "dimensions", "paths-from", "usage", "out", "policy", "repo", "prior"], multi: ["account-home"], bool: ["no-user"] },
+  run: { values: ["host", "rev", "diff", "scope", "brief", "out", "repo", "dimensions", "context", "prior", "dispositions", "id-start", "policy", "plan", "account"], multi: ["checklist"], bool: [] },
   merge: { values: ["out", "line-window", "repo"], multi: ["review"], bool: [] },
 };
 
@@ -122,7 +124,7 @@ export async function main(argv = process.argv.slice(2)) {
       const repoDir = path.resolve(o.repo ?? ".");
       const files = paths.map((p) => { let bytes = 0; try { bytes = fs.statSync(path.join(repoDir, p)).size; } catch {} return { path: p, bytes }; });
       if (o.prior) fs.accessSync(o.prior, fs.constants.R_OK);
-      const p = planForInstallation({ policy, author, dimensions: dims.length ? dims : policy.default_dimensions ?? [], paths, usage, noUser: !!o["no-user"], files, rereview: !!o.prior, diffBytes: /^diff --git /m.test(diffText) ? Buffer.byteLength(diffText) : Infinity });
+      const p = planForInstallation({ accountHomes: parseAccountHomes(o["account-home"]), policy, author, dimensions: dims.length ? dims : policy.default_dimensions ?? [], paths, usage, noUser: !!o["no-user"], files, rereview: !!o.prior, diffBytes: /^diff --git /m.test(diffText) ? Buffer.byteLength(diffText) : Infinity });
       if (outFile) fs.writeFileSync(outFile, JSON.stringify(p, null, 2));
       console.log(JSON.stringify(p, null, 2));
       return p.status === "ok" ? 0 : p.status === "ask" ? 3 : 4;
@@ -135,10 +137,18 @@ export async function main(argv = process.argv.slice(2)) {
     checkOut(repo, out);
     const dimensions = dims.length ? dims : policy.default_dimensions;
     if (!dimensions?.length) throw new Error("no --dimensions and the policy has no default_dimensions");
+    if (o.account && !o.plan) throw new Error("--account needs --plan (the plan says where each account lives)");
+    let account = callerAccount(host);
+    if (o.plan) {
+      const text = fs.readFileSync(o.plan, "utf8");
+      let saved;
+      try { saved = JSON.parse(text); } catch (e) { throw new Error(`cannot read --plan ${o.plan}: ${e.message}`); }
+      account = { ...accountFromPlan(saved, host, o.account), plan: { path: path.resolve(o.plan), sha256: sha256(text) } };
+    }
     const ev = await runReview({
       host, repo, rev: need(o, "rev"), diff: need(o, "diff"), scope: readList(need(o, "scope")), context: readList(o.context),
       checklist: o.checklist, brief: need(o, "brief"), out, dimensions,
-      prior: o.prior, dispositions: o.dispositions, idStart: o["id-start"] ? positiveInt(o["id-start"], "id-start") : undefined,
+      prior: o.prior, dispositions: o.dispositions, idStart: o["id-start"] ? positiveInt(o["id-start"], "id-start") : undefined, account,
     }, policy, policyPath);
     console.log(summarize(ev, path.join(out, "evidence.json")));
     return ev.status === "complete" ? 0 : 1;

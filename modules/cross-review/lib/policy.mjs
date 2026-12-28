@@ -75,6 +75,7 @@ export function policyProblems(policy) {
   if (p) {
     if (typeof p.use_at_or_above !== "number" || typeof p.high_only_at_or_above !== "number") errs.push("pace thresholds must be numbers");
     else if (p.high_only_at_or_above > p.use_at_or_above) errs.push("pace.high_only_at_or_above must be <= use_at_or_above");
+    if (p.nearly_empty_below !== undefined && !(typeof p.nearly_empty_below === "number" && p.nearly_empty_below >= 0 && p.nearly_empty_below <= 1)) errs.push("pace.nearly_empty_below must be a fraction in [0, 1]");
     if (p.reset_soon_minutes !== undefined && !(typeof p.reset_soon_minutes === "number" && p.reset_soon_minutes >= 0)) errs.push("pace.reset_soon_minutes must be a number >= 0");
   }
   const r = policy.grade?.reviewers;

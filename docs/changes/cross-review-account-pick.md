@@ -1,0 +1,44 @@
+# Change: cross-review picks the Claude account with room
+
+## Intent
+
+With more than one Claude instance in T3, `plan` always answered `ask` ("usage ambiguous"), even when only one was
+enabled. The review should go, without a question, to the enabled account that has usage left, and really run there.
+
+## Change
+
+- `plan` ignores disabled instances, gives each enabled one its own pace verdict and chooses the usable one with the
+  most room. The reason and every other account's verdict are in the plan output.
+- `run --plan plan.json` starts the reviewer on that login (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and records it in
+  `evidence.account`, including the variable the child process got. `--account` picks another one from the plan.
+- The login's place comes from the T3 settings, or `plan --account-home`. If it is not certain, the plan asks and the
+  run refuses; no other account is used.
+- Calls without the new options behave as before. New: a warning when several accounts are enabled in T3.
+- Codex uses the same code. Antigravity accounts are compared, but the plan still asks when several are enabled.
+
+Details: [module README, Accounts](../../modules/cross-review/README.md#accounts).
+
+## Facts checked (2026-12-28, macOS, Claude Code 2.1.358)
+
+- T3 (desktop build read on this Mac) numbers a driver's instances by display name, then instance id, not in settings
+  order.
+- T3 sets `CLAUDE_CONFIG_DIR` only for an instance with a home path. `claude auth status` finds the default login only
+  while the variable is unset; with `CLAUDE_CONFIG_DIR=~/.claude` it is signed out.
+
+## Alternatives rejected
+
+- Counting in settings order, as the tool description suggests: wrong as soon as display names sort differently.
+- Choosing in `run` from the usage file: plan and run could then choose differently.
+- Account paths in `review-policy.json`: the policy is shared by several repositories and machines.
+
+## Verification
+
+- `node --test modules/cross-review/test/*.test.mjs`: 200 tests, 199 pass, 0 fail, 1 skipped.
+- An end-to-end test starts `plan` and `run` with a fake `claude` that writes down its `CLAUDE_CONFIG_DIR`: unset for
+  the first account although the caller's variable names the third, and the third's directory when that one is chosen.
+- Live runs: see Review Cycles.
+
+## Review Cycles
+
+| Cycle | Range | Reviewers | Result |
+| --- | --- | --- | --- |
