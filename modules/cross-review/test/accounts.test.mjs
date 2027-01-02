@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { accountFromPlan, callerAccount, parseAccountHomes, resolveAccounts, t3SettingsFile } from "../lib/accounts.mjs";
 import { hostPace, planForInstallation } from "../lib/plan.mjs";
 import { defaultPolicyPath, loadPolicy, policyProblems } from "../lib/policy.mjs";
@@ -296,6 +296,38 @@ test("T3 settings changed after the usage was saved: a rename may have reordered
   };
   assert.equal(cli(changed / 1000 - 5), "ask");
   assert.equal(cli(changed / 1000 + 5), "use");
+});
+
+test("usage saved again while plan reads it: the old content never gets the new time", () => {
+  const d = { driver: "claudeAgent" };
+  const m = machine({ claudeAgent: d, b: { ...d, displayName: "Claude - b", config: { homePath: "~/b" } } });
+  fs.mkdirSync(path.join(m.home, "b"));
+  const changed = fs.statSync(path.join(m.home, ".t3", "userdata", "settings.json")).mtimeMs / 1000;
+  const before = JSON.stringify(usage(ok(1, 0.9, 84), ok(2, 0.1, 84)));
+  const after = JSON.stringify(usage(ok(1, 0.1, 84), ok(2, 0.9, 84)));
+  const file = path.join(m.home, "usage.json"), done = path.join(m.home, "done"), out = path.join(m.home, "p.json");
+  fs.writeFileSync(path.join(m.home, "paths.txt"), "a.ts\n");
+  const env = { ...process.env, HOME: m.home, SAVE_FILE: file, SAVE_TEXT: after, SAVE_SEC: String(changed + 5), SAVE_DONE: done };
+  delete env.T3CODE_HOME; delete env.CLAUDE_CONFIG_DIR;
+  // Saved before the T3 settings changed, then saved again (after that change) just before or after the content is read.
+  for (const SAVE_WHEN of ["after", "before"]) for (const SAVE_HOW of ["write", "rename"]) {
+    const label = `${SAVE_HOW} ${SAVE_WHEN} the read`;
+    for (const f of [done, out]) fs.rmSync(f, { force: true });
+    fs.writeFileSync(file, before);
+    fs.utimesSync(file, changed - 5, changed - 5);
+    const r = spawnSync(process.execPath, ["--import", pathToFileURL(path.join(HERE, "fixtures", "save-during-read.mjs")).href, path.join(HERE, "..", "cross-review.mjs"), "plan", "--author", "codex", "--paths-from", "paths.txt", "--dimensions", "tests", "--usage", file, "--out", out, "--policy", defaultPolicyPath()],
+      { cwd: m.home, encoding: "utf8", env: { ...env, SAVE_WHEN, SAVE_HOW } });
+    assert.ok([0, 3].includes(r.status), `${label}: ${r.stdout}${r.stderr}`);
+    assert.ok(fs.existsSync(done), `${label}: the file was not saved again`);
+    assert.equal(fs.readFileSync(file, "utf8"), after, label);
+    const { decision, reason, accounts } = JSON.parse(fs.readFileSync(out, "utf8")).hosts.claude;
+    assert.equal(decision, "ask", label);
+    assert.match(reason, /settings changed after the usage data was saved/, label);
+    // Only a write into the same file before the read shows the new content (with the old time: an extra question at
+    // most). After a rename, time and content both belong to the file that was opened.
+    const readNew = SAVE_HOW === "write" && SAVE_WHEN === "before";
+    assert.deepEqual(accounts.map((a) => a.decision), readNew ? ["skip", "use"] : ["use", "skip"], label);
+  }
 });
 
 test("--account-home is used exactly as written: no trailing slash or link/.. is resolved away (X11)", () => {

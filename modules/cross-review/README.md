@@ -215,6 +215,7 @@ A provider key in `env_passthrough` (e.g. `ANTHROPIC_API_KEY`) would replace the
 `--plan` and such a key set is `incomplete`. A run without `--plan` warns when several accounts are enabled.
 Code that calls `lib/` directly must pass the choice on: `runReview({ ..., account: accountFromPlan(plan, host) })`.
 Pass `usageSavedAt` (ms) to `planForInstallation` too; without it, settings changed after the usage was saved go unnoticed.
+Take that time before reading the file, not after: a save in between would give the old content the new time.
 
 Antigravity accounts are compared the same way, but its login is the T3 profile folder
 (`hosts.antigravity.runtime`), so with several enabled Antigravity accounts the plan still asks. With one enabled
